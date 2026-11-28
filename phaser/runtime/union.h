@@ -562,7 +562,7 @@ class UnionField : public Field {
   template <typename Alternative>
   decltype(auto) get() const {
     if (!holds_alternative<Alternative>()) {
-      throw std::bad_variant_access();
+      internal::FailBadVariantAccess();
     }
     if constexpr (Alternative::kIsMessage) {
       return GetReference<Alternative::kIndex,
@@ -576,7 +576,7 @@ class UnionField : public Field {
   template <typename Alternative>
   decltype(auto) get() {
     if (!holds_alternative<Alternative>()) {
-      throw std::bad_variant_access();
+      internal::FailBadVariantAccess();
     }
     if constexpr (Alternative::kIsMessage) {
       return *Mutable<Alternative::kIndex, typename Alternative::value_type>();

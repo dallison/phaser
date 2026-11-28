@@ -85,7 +85,8 @@ class Field {
  protected:
   void RequireMutable(uint32_t source_offset) const {
     if (!Message::GetRuntime(this, source_offset)->IsMutable()) {
-      throw std::logic_error("cannot mutate a readonly Phaser message");
+      internal::FailReadonlyMutation(
+          "cannot mutate a readonly Phaser message");
     }
   }
 
@@ -665,7 +666,8 @@ class NonEmbeddedStringField {
 
   ::toolbelt::PayloadBuffer** GetBufferAddr() const {
     if (!msg_->runtime->IsMutable()) {
-      throw std::logic_error("cannot mutate a readonly Phaser string");
+      internal::FailReadonlyMutation(
+          "cannot mutate a readonly Phaser string");
     }
     return &msg_->runtime->pb;
   }

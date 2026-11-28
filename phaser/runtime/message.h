@@ -19,6 +19,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "phaser/runtime/no_exceptions.h"
 #include "toolbelt/hexdump.h"
 #include "toolbelt/payload_buffer.h"
 
@@ -629,7 +630,8 @@ struct Message {
     const Message* msg = reinterpret_cast<const Message*>(
         reinterpret_cast<const char*>(field) - offset);
     if (!msg->runtime->IsMutable()) {
-      throw std::logic_error("cannot mutate a readonly Phaser message");
+      internal::FailReadonlyMutation(
+          "cannot mutate a readonly Phaser message");
     }
     return &msg->runtime->pb;
   }
