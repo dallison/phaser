@@ -18,6 +18,7 @@ cc_library(
         "iterators.h",
         "md5.h",
         "message.h",
+        "no_exceptions.h",
         "runtime.h",
         "ros_wireformat.h",
         "union.h",
