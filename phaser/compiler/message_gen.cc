@@ -1657,6 +1657,9 @@ void MessageGenerator::GenerateCreators(std::ostream& os, bool decl) {
     os << "  static " << MessageName(message_)
        << " CreateMutable(void *addr, size_t size, ::phaser::Tuning tuning = "
           "::phaser::Tuning::kPerformance);\n";
+    os << "  static absl::StatusOr<" << MessageName(message_)
+       << "> TryCreateMutable(void *addr, size_t size, ::phaser::Tuning tuning "
+          "= ::phaser::Tuning::kPerformance);\n";
     os << "  static " << MessageName(message_)
        << " CreateReadonly(const void *addr, size_t size);\n";
     os << "  static " << MessageName(message_)
@@ -1699,6 +1702,46 @@ void MessageGenerator::GenerateCreators(std::ostream& os, bool decl) {
         "  msg.InstallMetadata<"
      << MessageName(message_)
      << ">();\n"
+        "  return msg;\n"
+        "}\n"
+        "\n";
+
+  os << "// Create a mutable message in caller-owned memory, or an error when\n"
+        "// the buffer cannot hold the message.\n";
+  os << "absl::StatusOr<" << MessageName(message_) << "> "
+     << MessageName(message_)
+     << "::TryCreateMutable(void *addr, size_t size, ::phaser::Tuning tuning) {\n"
+        "  if (addr == nullptr || size < sizeof(::toolbelt::PayloadBuffer)) {\n"
+        "    return absl::InvalidArgumentError(\"message buffer is too "
+        "small\");\n"
+        "  }\n"
+        "  ::toolbelt::PayloadBuffer *pb = new (addr) "
+        "::toolbelt::PayloadBuffer(static_cast<uint32_t>(size), tuning == "
+        "::phaser::Tuning::kPerformance);\n"
+        "  if (::toolbelt::PayloadBuffer::AllocateMainMessage(&pb, "
+     << MessageName(message_)
+     << "::BinarySize()) == nullptr || pb->AllocationFailed()) {\n"
+        "    return absl::InvalidArgumentError(\"message buffer is too "
+        "small\");\n"
+        "  }\n"
+        "  ::phaser::InitializeRuntimeControl(&pb, "
+     << MessageName(message_)
+     << "::MetadataTypeCount());\n"
+        "  if (pb->AllocationFailed()) {\n"
+        "    return absl::InvalidArgumentError(\"message buffer is too "
+        "small\");\n"
+        "  }\n"
+        "  ::phaser::MessageRuntime runtime(pb, true);\n"
+        "  auto msg = "
+     << MessageName(message_)
+     << "(BorrowRuntime(runtime), pb->message);\n"
+        "  msg.InstallMetadata<"
+     << MessageName(message_)
+     << ">();\n"
+        "  if (pb->AllocationFailed()) {\n"
+        "    return absl::InvalidArgumentError(\"message buffer is too "
+        "small\");\n"
+        "  }\n"
         "  return msg;\n"
         "}\n"
         "\n";
@@ -1994,6 +2037,18 @@ void MessageGenerator::GenerateProtobufAccessors(std::ostream& os) {
   GenerateUnionProtobufAccessors(os);
 }
 
+// A bool field named has_foo collides with the presence accessor of field foo.
+static bool PresenceAccessorCollides(const google::protobuf::Descriptor* message,
+                                     const std::string& field_name) {
+  const std::string presence = "has_" + field_name;
+  for (int i = 0; i < message->field_count(); ++i) {
+    if (message->field(i)->name() == presence) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void MessageGenerator::GenerateFieldProtobufAccessors(std::ostream& os) {
   for (auto& field : fields_) {
     GenerateFieldProtobufAccessors(field, nullptr, -1, os);
@@ -2194,15 +2249,21 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
              << ">();\n";
         }
         os << "  }\n";
-        if (union_index == -1) {
-          os << "  bool has_" << field_name << "() const {\n";
-          os << "    return " << member_name << ".IsPresent();\n";
-          os << "  }\n";
-        } else {
-          os << "  bool has_" << field_name << "() const {\n";
-          os << "    return " << member_name << ".template IsPresent<"
-             << std::to_string(union_index) << ">();\n";
-          os << "  }\n";
+        {
+          // A field named has_X collides with the presence accessor of X.
+          const char* presence =
+              PresenceAccessorCollides(message_, field_name) ? "present_"
+                                                             : "has_";
+          if (union_index == -1) {
+            os << "  bool " << presence << field_name << "() const {\n";
+            os << "    return " << member_name << ".IsPresent();\n";
+            os << "  }\n";
+          } else {
+            os << "  bool " << presence << field_name << "() const {\n";
+            os << "    return " << member_name << ".template IsPresent<"
+               << std::to_string(union_index) << ">();\n";
+            os << "  }\n";
+          }
         }
         os << "  void clear_" << field_name << "() {\n";
         os << "    " << member_name << ".Clear" << suffix << "();\n";
@@ -2258,9 +2319,14 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
              << "() const {\n";
           os << "    return " << member_name << ".Get();\n";
           os << "  }\n";
-          os << "  bool has_" << field_name << "() const {\n";
-          os << "    return " << member_name << ".IsPresent();\n";
-          os << "  }\n";
+          {
+            const char* presence =
+                PresenceAccessorCollides(message_, field_name) ? "present_"
+                                                               : "has_";
+            os << "  bool " << presence << field_name << "() const {\n";
+            os << "    return " << member_name << ".IsPresent();\n";
+            os << "  }\n";
+          }
           os << "  " << field->c_type << "* mutable_" << field_name << "() {\n";
           os << "    return " << member_name << ".Mutable();\n";
           os << "  }\n";
@@ -2284,10 +2350,15 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
              << MessageName(field->field->message_type()) << ">();\n";
           os << "  }\n";
 
-          os << "  bool has_" << field_name << "() const {\n";
-          os << "    return " << member_name << ".template IsPresent<"
-             << std::to_string(union_index) << ">();\n";
-          os << "  }\n";
+          {
+            const char* presence =
+                PresenceAccessorCollides(message_, field_name) ? "present_"
+                                                               : "has_";
+            os << "  bool " << presence << field_name << "() const {\n";
+            os << "    return " << member_name << ".template IsPresent<"
+               << std::to_string(union_index) << ">();\n";
+            os << "  }\n";
+          }
         }
         // Any-typed message fields reuse the standard message accessors above
         // (mutable_X() returns a phaser::AnyMessage, which exposes the full Any
@@ -4386,11 +4457,19 @@ void MessageGenerator::GeneratePhaserBank(std::ostream& os) {
     if (IsRosFrontend()) {
       if (field->field->is_repeated()) {
         os << "    return m->" << field->member_name << ".Size() > 0;\n";
+      } else if (PresenceAccessorCollides(message_,
+                                         std::string(field->field->name()))) {
+        os << "    return m->present_" << field->field->name() << "();\n";
       } else {
-        os << "    return m->" << field->member_name << ".IsPresent();\n";
+        // has_* is public. The field object itself is private, and this
+        // function is not a member or a friend.
+        os << "    return m->has_" << field->field->name() << "();\n";
       }
     } else if (field->field->is_repeated()) {
       os << "    return m->" << field->field->name() << "_size() > 0;\n";
+    } else if (PresenceAccessorCollides(message_,
+                                       std::string(field->field->name()))) {
+      os << "    return m->present_" << field->field->name() << "();\n";
     } else {
       os << "    return m->has_" << field->field->name() << "();\n";
     }

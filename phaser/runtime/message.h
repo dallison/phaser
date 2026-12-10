@@ -612,6 +612,13 @@ struct Message {
   const Message* operator->() const { return this; }
   bool IsBound() const { return runtime != nullptr; }
 
+  // True when a field allocation did not fit in a fixed buffer. Callers that
+  // build into a caller-owned buffer use this instead of an exception.
+  bool AllocationFailed() const {
+    return runtime != nullptr && runtime->pb != nullptr &&
+           runtime->pb->AllocationFailed();
+  }
+
   RuntimeHandle runtime;
   ::toolbelt::BufferOffset absolute_binary_offset = 0;
 

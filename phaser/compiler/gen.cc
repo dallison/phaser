@@ -6,6 +6,12 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
+#include <queue>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
@@ -292,6 +298,80 @@ void Generator::GenerateHeaders(std::ostream& os, std::string* error) {
 
   for (auto& msg_gen : message_gens_) {
     msg_gen->GenerateEnums(os);
+  }
+
+  // Inline methods return other messages by value, so a message has to be
+  // emitted after the messages it names. File order does not guarantee that.
+  {
+    const int n = static_cast<int>(message_gens_.size());
+    std::unordered_map<const google::protobuf::Descriptor*, int> index;
+    index.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      index[message_gens_[static_cast<size_t>(i)]->descriptor()] = i;
+    }
+    std::vector<std::vector<int>> after(static_cast<size_t>(n));
+    std::vector<int> indeg(static_cast<size_t>(n), 0);
+    for (int i = 0; i < n; ++i) {
+      std::vector<const google::protobuf::Descriptor*> deps;
+      std::function<void(const google::protobuf::Descriptor*)> collect =
+          [&](const google::protobuf::Descriptor* message) {
+            for (int f = 0; f < message->field_count(); ++f) {
+              const auto* field = message->field(f);
+              if (field->type() !=
+                      google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+                  field->type() !=
+                      google::protobuf::FieldDescriptor::TYPE_GROUP) {
+                continue;
+              }
+              const auto* dep = field->message_type();
+              while (dep->containing_type() != nullptr) {
+                dep = dep->containing_type();
+              }
+              deps.push_back(dep);
+            }
+            for (int c = 0; c < message->nested_type_count(); ++c) {
+              collect(message->nested_type(c));
+            }
+          };
+      collect(message_gens_[static_cast<size_t>(i)]->descriptor());
+      for (const auto* dep : deps) {
+        auto it = index.find(dep);
+        if (it == index.end() || it->second == i) {
+          continue;
+        }
+        after[static_cast<size_t>(it->second)].push_back(i);
+        indeg[static_cast<size_t>(i)]++;
+      }
+    }
+    std::queue<int> ready;
+    for (int i = 0; i < n; ++i) {
+      if (indeg[static_cast<size_t>(i)] == 0) {
+        ready.push(i);
+      }
+    }
+    std::vector<int> order;
+    order.reserve(static_cast<size_t>(n));
+    while (!ready.empty()) {
+      int i = ready.front();
+      ready.pop();
+      order.push_back(i);
+      for (int next : after[static_cast<size_t>(i)]) {
+        if (--indeg[static_cast<size_t>(next)] == 0) {
+          ready.push(next);
+        }
+      }
+    }
+    for (int i = 0; i < n; ++i) {
+      if (indeg[static_cast<size_t>(i)] != 0) {
+        order.push_back(i);
+      }
+    }
+    std::vector<std::unique_ptr<MessageGenerator>> sorted;
+    sorted.reserve(static_cast<size_t>(n));
+    for (int i : order) {
+      sorted.push_back(std::move(message_gens_[static_cast<size_t>(i)]));
+    }
+    message_gens_ = std::move(sorted);
   }
 
   for (auto& msg_gen : message_gens_) {

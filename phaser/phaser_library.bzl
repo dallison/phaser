@@ -262,7 +262,8 @@ def phaser_library(
         cc_deps = [],
         copts = [],
         direct_header_symlinks = True,
-        ros_metadata = False):
+        ros_metadata = False,
+        rust = False):
     """
     Generate a cc_libary for protobuf files specified in deps.
 
@@ -282,7 +283,10 @@ def phaser_library(
         direct_header_symlinks: create short direct-source header aliases.
             Disable this when generating multiple frontends from one proto target.
         ros_metadata: generate ROS datatype, definition, and MD5 functions.
+        rust: accepted for newer Phaser callers; ignored in this tree (no Rust
+            codegen). Kept so subspace proto BUILD analyzes under DaveOS.
     """
+    _ignore_rust = rust
     if frontend not in ("protobuf", "ros"):
         fail("phaser_library frontend must be 'protobuf' or 'ros', got: {}".format(frontend))
 

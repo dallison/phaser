@@ -53,6 +53,8 @@ struct UnionInfo : public FieldInfo {
 
 class MessageGenerator {
  public:
+  const google::protobuf::Descriptor* descriptor() const { return message_; }
+
   MessageGenerator(const google::protobuf::Descriptor* message,
                    const std::string& added_namespace,
                    const std::string& package_name,
