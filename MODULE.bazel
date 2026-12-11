@@ -5,6 +5,10 @@ module(
 
 bazel_dep(name = "bazel_skylib", version = "1.9.0")
 bazel_dep(name = "platforms", version = "1.1.0")
+# apple_support must precede rules_cc so its Xcode-aware CC toolchain is
+# selected. Without it, Xcode 27's clang records SDKSettings.json in every
+# .d file and rules_cc's generic toolchain rejects the absolute path.
+bazel_dep(name = "apple_support", version = "2.5.2", repo_name = "build_bazel_apple_support")
 bazel_dep(name = "abseil-cpp", version = "20250814.1", repo_name = "com_google_absl")
 bazel_dep(name = "googletest", version = "1.17.0.bcr.2", repo_name = "com_google_googletest")
 

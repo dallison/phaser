@@ -58,6 +58,14 @@ test:valgrind --run_under='valgrind --leak-check=full --show-leak-kinds=definite
 
 build --enable_platform_specific_config
 
+# apple_support defaults the deployment target to 10.11; Phaser needs 10.15+
+# for std::filesystem. Set both target and host so tool builds (protoc-gen-phaser)
+# and normal compiles agree.
+build --macos_minimum_os=10.15
+build --host_macos_minimum_os=10.15
+# apple_support's layering_check modulemap breaks abseil under Xcode 26+ clang.
+common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
+
 # Treat third-party (external repo) headers as system headers so the aggressive
 # warning set used for our own code (see phaser/copts.bzl) does not flood the
 # build with diagnostics from abseil/protobuf/googletest/toolbelt.
