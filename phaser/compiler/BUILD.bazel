@@ -1,5 +1,6 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//phaser:copts.bzl", "PHASER_PROTOC_COPTS")
+load("//phaser:features.bzl", "phaser_generator_feature_defines")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -34,9 +35,10 @@ _GENERATOR_DEPS = [
 cc_library(
     name = "message_generator",
     srcs = _GENERATOR_SRCS,
-    copts = PHASER_PROTOC_COPTS,
+    copts = PHASER_PROTOC_COPTS + phaser_generator_feature_defines(),
     hdrs = _GENERATOR_HDRS,
     deps = _GENERATOR_DEPS + [
+        "//phaser:generator_features",
         "//phaser/plugins/ros:ros_codegen_helpers",
     ],
 )
@@ -52,16 +54,22 @@ cc_binary(
     srcs = [
         "main.cc",
     ],
-    copts = PHASER_PROTOC_COPTS,
+    copts = PHASER_PROTOC_COPTS + phaser_generator_feature_defines(),
     deps = [
         ":message_generator",
-        "//phaser/plugins:arrow_codegen",
-        "//phaser/plugins:avro_codegen",
-        "//phaser/plugins:parquet_codegen",
         "//phaser/plugins:protobuf_codegen",
         "//phaser/plugins:ros_codegen",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/flags:parse",
         "@com_google_protobuf//:protoc_lib",
-    ],
+    ] + select({
+        "//phaser:enable_arrow_setting": ["//phaser/plugins:arrow_codegen"],
+        "//conditions:default": [],
+    }) + select({
+        "//phaser:enable_avro_setting": ["//phaser/plugins:avro_codegen"],
+        "//conditions:default": [],
+    }) + select({
+        "//phaser:enable_parquet_setting": ["//phaser/plugins:parquet_codegen"],
+        "//conditions:default": [],
+    }),
 )

@@ -41,6 +41,10 @@ class CodeGenerator : public google::protobuf::compiler::CodeGenerator {
   mutable bool generate_active_message_ = false;
   mutable bool generate_ros_metadata_ = false;
   mutable bool generate_rust_ = false;
+  mutable bool generate_python_ = false;
+  mutable bool generate_arrow_ = false;
+  mutable bool generate_avro_ = false;
+  mutable bool generate_parquet_ = false;
   mutable FrontendStyle frontend_style_ = FrontendStyle::kProtobuf;
 };
 

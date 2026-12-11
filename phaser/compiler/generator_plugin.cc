@@ -10,7 +10,6 @@
 #include <string>
 #include <vector>
 
-#include "absl/strings/str_format.h"
 #include "phaser/compiler/message_gen.h"
 
 namespace phaser {
@@ -19,6 +18,11 @@ namespace {
 std::vector<const GeneratorPlugin*>& Plugins() {
   static auto* plugins = new std::vector<const GeneratorPlugin*>();
   return *plugins;
+}
+
+const GeneratorFeatures*& ActiveFeatures() {
+  static const GeneratorFeatures* features = nullptr;
+  return features;
 }
 
 void RegisterOrAbort(const GeneratorPlugin& plugin) {
@@ -46,7 +50,49 @@ const std::vector<const GeneratorPlugin*>& PluginsSortedByPriority() {
   return sorted;
 }
 
+bool PluginRequested(const GeneratorPlugin& plugin) {
+  // Wire plugins (protobuf, ros) always run when registered: they implement
+  // the C++ message API edges, not optional languages.
+  const std::string_view name = plugin.name;
+  if (name == "protobuf" || name == "ros") {
+    return true;
+  }
+  return GeneratorFeatureEnabled(name);
+}
+
 }  // namespace
+
+GeneratorFeatureScope::GeneratorFeatureScope(const GeneratorFeatures& features) {
+  ActiveFeatures() = &features;
+}
+
+GeneratorFeatureScope::~GeneratorFeatureScope() { ActiveFeatures() = nullptr; }
+
+bool GeneratorFeatureEnabled(std::string_view name) {
+  const GeneratorFeatures* features = ActiveFeatures();
+  if (features == nullptr) {
+    return false;
+  }
+  if (name == "c") {
+    return features->c;
+  }
+  if (name == "rust") {
+    return features->rust;
+  }
+  if (name == "python") {
+    return features->python;
+  }
+  if (name == "arrow") {
+    return features->arrow;
+  }
+  if (name == "avro") {
+    return features->avro;
+  }
+  if (name == "parquet") {
+    return features->parquet;
+  }
+  return false;
+}
 
 void RegisterGeneratorPlugin(const GeneratorPlugin& plugin) {
   RegisterOrAbort(plugin);
@@ -54,6 +100,9 @@ void RegisterGeneratorPlugin(const GeneratorPlugin& plugin) {
 
 void EmitGeneratorPluginFileHeaderIncludes(std::ostream& os) {
   for (const GeneratorPlugin* plugin : Plugins()) {
+    if (!PluginRequested(*plugin)) {
+      continue;
+    }
     if (plugin->emit_file_header_includes != nullptr) {
       plugin->emit_file_header_includes(os);
     }
@@ -62,6 +111,9 @@ void EmitGeneratorPluginFileHeaderIncludes(std::ostream& os) {
 
 void EmitGeneratorPluginFileSourceIncludes(std::ostream& os) {
   for (const GeneratorPlugin* plugin : Plugins()) {
+    if (!PluginRequested(*plugin)) {
+      continue;
+    }
     if (plugin->emit_file_source_includes != nullptr) {
       plugin->emit_file_source_includes(os);
     }
@@ -71,6 +123,9 @@ void EmitGeneratorPluginFileSourceIncludes(std::ostream& os) {
 void EmitGeneratorPluginMessageHeader(MessageGenerator& generator,
                                       std::ostream& os) {
   for (const GeneratorPlugin* plugin : PluginsSortedByPriority()) {
+    if (!PluginRequested(*plugin)) {
+      continue;
+    }
     if (plugin->emit_message_header != nullptr) {
       plugin->emit_message_header(generator, os);
     }
@@ -80,6 +135,9 @@ void EmitGeneratorPluginMessageHeader(MessageGenerator& generator,
 void EmitGeneratorPluginMessageSource(MessageGenerator& generator,
                                       std::ostream& os) {
   for (const GeneratorPlugin* plugin : PluginsSortedByPriority()) {
+    if (!PluginRequested(*plugin)) {
+      continue;
+    }
     if (plugin->emit_message_source != nullptr) {
       plugin->emit_message_source(generator, os);
     }
@@ -89,6 +147,9 @@ void EmitGeneratorPluginMessageSource(MessageGenerator& generator,
 void EmitGeneratorPluginBankInfoFields(MessageGenerator& generator,
                                        std::ostream& os) {
   for (const GeneratorPlugin* plugin : PluginsSortedByPriority()) {
+    if (!PluginRequested(*plugin)) {
+      continue;
+    }
     if (plugin->emit_bank_info_fields != nullptr) {
       plugin->emit_bank_info_fields(generator, os);
     }
@@ -98,6 +159,9 @@ void EmitGeneratorPluginBankInfoFields(MessageGenerator& generator,
 void EmitGeneratorPluginWireMessageHeader(MessageGenerator& generator,
                                           std::ostream& os) {
   for (const GeneratorPlugin* plugin : PluginsSortedByPriority()) {
+    if (!PluginRequested(*plugin)) {
+      continue;
+    }
     if (plugin->emit_message_wire_header != nullptr) {
       plugin->emit_message_wire_header(generator, os);
     }
@@ -107,6 +171,9 @@ void EmitGeneratorPluginWireMessageHeader(MessageGenerator& generator,
 void EmitGeneratorPluginWireMessageSource(MessageGenerator& generator,
                                           std::ostream& os) {
   for (const GeneratorPlugin* plugin : PluginsSortedByPriority()) {
+    if (!PluginRequested(*plugin)) {
+      continue;
+    }
     if (plugin->emit_message_wire_source != nullptr) {
       plugin->emit_message_wire_source(generator, os);
     }

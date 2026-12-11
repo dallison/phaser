@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "absl/strings/str_replace.h"
+#include "phaser/generator_features.h"
 
 namespace phaser {
 namespace {
@@ -755,8 +756,17 @@ void MessageGenerator::GenerateBindings(
 
 void Generator::GenerateBindings(std::ostream& c_header, std::ostream& c_source,
                                  std::ostream* rust) {
+#if !PHASER_ENABLE_C
+  (void)c_header;
+  (void)c_source;
+  (void)rust;
+  return;
+#else
   if (frontend_style_ != FrontendStyle::kC) {
     return;
+  }
+  if (rust != nullptr && !PHASER_ENABLE_RUST) {
+    rust = nullptr;
   }
   c_header << "#pragma once\n#include \"phaser/runtime/phaser_c.h\"\n\n";
   c_header << "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n";
@@ -775,6 +785,7 @@ void Generator::GenerateBindings(std::ostream& c_header, std::ostream& c_source,
   }
   c_header << "\n#ifdef __cplusplus\n}\n#endif\n";
   c_source << "}  // extern \"C\"\n";
+#endif  // PHASER_ENABLE_C
 }
 
 }  // namespace phaser

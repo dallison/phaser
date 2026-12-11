@@ -6,10 +6,40 @@
 
 #include <cstdint>
 #include <iosfwd>
+#include <string_view>
 
 namespace phaser {
 
 class MessageGenerator;
+
+// Per-invocation feature bits. C++ message generation always runs; these gate
+// optional languages and columnar plugins. Set via --phaser_out options from
+// phaser_library (arrow=true, python=true, …).
+struct GeneratorFeatures {
+  bool c = false;
+  bool rust = false;
+  bool python = false;
+  bool arrow = false;
+  bool avro = false;
+  bool parquet = false;
+};
+
+// Installs features for the duration of one CodeGenerator::Generate call so
+// plugins can ask GeneratorFeatureEnabled without threading the struct
+// through every hook.
+class GeneratorFeatureScope {
+ public:
+  explicit GeneratorFeatureScope(const GeneratorFeatures& features);
+  ~GeneratorFeatureScope();
+
+  GeneratorFeatureScope(const GeneratorFeatureScope&) = delete;
+  GeneratorFeatureScope& operator=(const GeneratorFeatureScope&) = delete;
+};
+
+// True when the named optional generator was requested for this invocation
+// (and compiled into the binary). Names: "c", "rust", "python", "arrow",
+// "avro", "parquet".
+bool GeneratorFeatureEnabled(std::string_view name);
 
 // A compile-time plugin for the Phaser message generator. Link a library that
 // registers one of these (typically from a static initializer) into the

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "absl/strings/str_split.h"
+#include "phaser/generator_features.h"
 
 namespace phaser {
 
@@ -106,6 +107,10 @@ void GeneratePythonAnyMessage(std::ostream& os) {
 
 void Generator::GeneratePython(std::ostream& os) {
   const std::string symbol = PythonRegisterSymbol(std::string(file_->name()));
+#if !PHASER_ENABLE_PYTHON
+  WriteEmptyPythonRegistration(os, symbol);
+  return;
+#else
   if (frontend_style_ != FrontendStyle::kProtobuf) {
     // The ROS frontend is a struct with public fields, not getters and
     // setters. Python bindings follow the protobuf accessor API.
@@ -149,6 +154,7 @@ void Generator::GeneratePython(std::ostream& os) {
     message->GeneratePythonMethods(os);
   }
   os << "}\n";
+#endif  // PHASER_ENABLE_PYTHON
 }
 
 std::string MessageGenerator::PythonValueType(

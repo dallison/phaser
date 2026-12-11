@@ -1,6 +1,7 @@
 load("@pybind11_bazel//:build_defs.bzl", "pybind_library")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//phaser:copts.bzl", "PHASER_COPTS", "PHASER_PROTOC_COPTS")
+load("//phaser:features.bzl", "phaser_generator_feature_defines")
 load("//phaser/plugins:defs.bzl", "PHASER_PLUGIN_COMMON_DEPS")
 
 package(default_visibility = ["//visibility:public"])
@@ -10,8 +11,11 @@ cc_library(
     srcs = ["gen/codegen.cc"],
     alwayslink = True,
     linkstatic = True,
-    copts = PHASER_PROTOC_COPTS,
-    deps = ["//phaser/compiler:message_generator"],
+    copts = PHASER_PROTOC_COPTS + phaser_generator_feature_defines(),
+    deps = [
+        "//phaser:generator_features",
+        "//phaser/compiler:message_generator",
+    ],
 )
 
 pybind_library(

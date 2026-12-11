@@ -4,6 +4,7 @@
 
 #include "phaser/compiler/generator_plugin.h"
 #include "phaser/compiler/message_codegen_host.h"
+#include "phaser/generator_features.h"
 #include "arrow_message_codegen.h"
 
 namespace phaser {
@@ -224,6 +225,7 @@ const GeneratorPlugin kArrowGeneratorPlugin = {
     nullptr,
 };
 
+#if PHASER_ENABLE_ARROW
 struct ArrowGeneratorPluginRegistrar {
   ArrowGeneratorPluginRegistrar() {
     RegisterGeneratorPlugin(kArrowGeneratorPlugin);
@@ -231,6 +233,7 @@ struct ArrowGeneratorPluginRegistrar {
 };
 
 ArrowGeneratorPluginRegistrar g_arrow_generator_plugin_registrar;
+#endif
 
 }  // namespace
 

@@ -66,7 +66,11 @@ def _phaser_action(
         frontend,
         enable_active_message,
         ros_metadata,
-        rust):
+        rust,
+        python,
+        arrow,
+        avro,
+        parquet):
     # The protobuf compiler allow plugins to get arguments specified in the --plugin_out
     # argument.  The args are passed as a comma separated list of key=value pairs followed
     # by a colon and the output directory.
@@ -82,6 +86,14 @@ def _phaser_action(
         options.append("ros_metadata=true")
     if rust:
         options.append("rust=true")
+    if python:
+        options.append("python=true")
+    if arrow:
+        options.append("arrow=true")
+    if avro:
+        options.append("avro=true")
+    if parquet:
+        options.append("parquet=true")
     options_and_out_dir = "--phaser_out={}:{}".format(",".join(options), out_dir)
 
     inputs = depset(direct = direct_sources, transitive = transitive_sources)
@@ -166,8 +178,9 @@ def _phaser_aspect_impl(target, ctx):
     python_registers = []
 
     def add_output(base, symlink):
+        # Optional language outputs (.pybind.cc, .phaser.c.h, .rs) are declared
+        # by _phaser_impl when the matching phaser_library attrs are set.
         cpp_outputs.append(paths.replace_extension(base, ".phaser.cc"))
-        cpp_outputs.append(paths.replace_extension(base, ".pybind.cc"))
         header = paths.replace_extension(base, ".phaser.h")
         cpp_outputs.append(header)
         if symlink:
@@ -235,6 +248,7 @@ def _phaser_impl(ctx):
         fail("phaser_library frontend must be 'protobuf', 'ros', or 'c', got: {}".format(frontend))
     if ctx.attr.rust and frontend != "c":
         fail("phaser_library rust=True requires frontend = \"c\"")
+    arrow = ctx.attr.arrow or ctx.attr.avro or ctx.attr.parquet
 
     outputs = []
 
@@ -306,6 +320,13 @@ def _phaser_impl(ctx):
                         dep_outs.append(rs_file)
                         cpp_outputs.append(rs_file)
                         rust_files.append(rs_file)
+                if ctx.attr.python:
+                    py_rel = stem + ".pybind.cc"
+                    if py_rel not in seen_extra:
+                        seen_extra[py_rel] = True
+                        py_file = ctx.actions.declare_file(ctx.attr.target_name + "/" + py_rel)
+                        dep_outs.append(py_file)
+                        cpp_outputs.append(py_file)
 
         direct_sources += dep[MessageInfo].direct_sources
         transitive_sources.append(dep[MessageInfo].transitive_sources)
@@ -328,6 +349,10 @@ def _phaser_impl(ctx):
         ctx.attr.enable_active_message,
         ctx.attr.ros_metadata,
         ctx.attr.rust,
+        ctx.attr.python,
+        arrow,
+        ctx.attr.avro,
+        ctx.attr.parquet,
     )
 
     if ctx.attr.python:
@@ -370,6 +395,9 @@ _phaser_gen = rule(
         "ros_metadata": attr.bool(default = False),
         "rust": attr.bool(default = False),
         "python": attr.bool(default = False),
+        "arrow": attr.bool(default = False),
+        "avro": attr.bool(default = False),
+        "parquet": attr.bool(default = False),
     },
     implementation = _phaser_impl,
 )
@@ -447,7 +475,10 @@ def phaser_library(
         direct_header_symlinks = True,
         ros_metadata = False,
         rust = False,
-        python = False):
+        python = False,
+        arrow = False,
+        avro = False,
+        parquet = False):
     """
     Generate a cc_libary for protobuf files specified in deps.
 
@@ -475,6 +506,10 @@ def phaser_library(
             exposed with the protobuf getter and setter API (`x`, `set_x`,
             `has_x`, `clear_x`, and the repeated `add_`/`size` methods). The
             ROS frontend is not supported.
+        arrow: emit Arrow columnar methods on generated messages and depend on
+            the Arrow plugin runtime. Implied by avro or parquet.
+        avro: emit Avro conversion methods (implies arrow).
+        parquet: emit Parquet conversion methods (implies arrow).
     """
     if frontend == None:
         frontend = "c" if rust else "protobuf"
@@ -484,6 +519,8 @@ def phaser_library(
         fail("phaser_library rust=True requires frontend = \"c\"")
     if python and frontend != "protobuf":
         fail("phaser_library python bindings require frontend=protobuf")
+    if avro or parquet:
+        arrow = True
 
     output_package_name = native.package_name()
     repository_name = native.repository_name()
@@ -507,6 +544,9 @@ def phaser_library(
         ros_metadata = ros_metadata,
         rust = rust,
         python = python,
+        arrow = arrow,
+        avro = avro,
+        parquet = parquet,
     )
 
     srcs = name + "_srcs"
@@ -534,9 +574,12 @@ def phaser_library(
     # Generated sources register embedded FileDescriptorProtos with this
     # library. The descriptor is then available without linking the .pb.cc.
     libdeps.append(Label("//phaser/runtime:phaser_bank_protobuf"))
-    libdeps.append(Label("//phaser/plugins:arrow"))
-    libdeps.append(Label("//phaser/plugins:avro"))
-    libdeps.append(Label("//phaser/plugins:parquet"))
+    if arrow:
+        libdeps.append(Label("//phaser/plugins:arrow"))
+    if avro:
+        libdeps.append(Label("//phaser/plugins:avro"))
+    if parquet:
+        libdeps.append(Label("//phaser/plugins:parquet"))
     if frontend == "c":
         libdeps.append(Label("//phaser/runtime:phaser_c"))
     libdeps = libdeps + cc_deps

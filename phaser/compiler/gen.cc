@@ -17,6 +17,7 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
 #include "google/protobuf/descriptor.pb.h"
+#include "phaser/generator_features.h"
 
 namespace phaser {
 
@@ -173,6 +174,26 @@ std::string GeneratedIncludeFilename(
   return result;
 }
 
+namespace {
+
+bool OptionEnabled(const std::string& value) {
+  return value.empty() || value == "true" || value == "1";
+}
+
+bool RequireFeature(bool requested, bool compiled_in, const char* option,
+                    const char* macro_suffix, std::string* error) {
+  if (!requested || compiled_in) {
+    return true;
+  }
+  *error = absl::StrFormat(
+      "%s=true requested, but protoc-gen-phaser was built without "
+      "PHASER_ENABLE_%s (pass --//phaser:enable_%s=true)",
+      option, macro_suffix, option);
+  return false;
+}
+
+}  // namespace
+
 bool CodeGenerator::Generate(
     const google::protobuf::FileDescriptor* file, const std::string& parameter,
     google::protobuf::compiler::GeneratorContext* generator_context,
@@ -183,6 +204,17 @@ bool CodeGenerator::Generate(
   std::vector<std::pair<std::string, std::string>> options;
   google::protobuf::compiler::ParseGeneratorParameter(parameter, &options);
 
+  // Reset per-invocation flags; CodeGenerator is reused across files.
+  generate_active_message_ = false;
+  generate_ros_metadata_ = false;
+  generate_rust_ = false;
+  generate_python_ = false;
+  generate_arrow_ = false;
+  generate_avro_ = false;
+  generate_parquet_ = false;
+  frontend_style_ = FrontendStyle::kProtobuf;
+  added_namespace_.clear();
+
   for (auto option : options) {
     if (option.first == "add_namespace") {
       added_namespace_ = option.second;
@@ -192,15 +224,19 @@ bool CodeGenerator::Generate(
       target_name_ = option.second;
     } else if (option.first == "active_message") {
       // Bare flag or explicit truthy value enables the field.
-      generate_active_message_ = option.second.empty() ||
-                                 option.second == "true" ||
-                                 option.second == "1";
+      generate_active_message_ = OptionEnabled(option.second);
     } else if (option.first == "ros_metadata") {
-      generate_ros_metadata_ = option.second.empty() ||
-                               option.second == "true" || option.second == "1";
+      generate_ros_metadata_ = OptionEnabled(option.second);
     } else if (option.first == "rust") {
-      generate_rust_ = option.second.empty() || option.second == "true" ||
-                       option.second == "1";
+      generate_rust_ = OptionEnabled(option.second);
+    } else if (option.first == "python") {
+      generate_python_ = OptionEnabled(option.second);
+    } else if (option.first == "arrow") {
+      generate_arrow_ = OptionEnabled(option.second);
+    } else if (option.first == "avro") {
+      generate_avro_ = OptionEnabled(option.second);
+    } else if (option.first == "parquet") {
+      generate_parquet_ = OptionEnabled(option.second);
     } else if (option.first == "frontend") {
       if (option.second == "protobuf" || option.second.empty()) {
         frontend_style_ = FrontendStyle::kProtobuf;
@@ -216,10 +252,41 @@ bool CodeGenerator::Generate(
       }
     }
   }
+  // Avro and Parquet codegen sit on top of Arrow batch emission.
+  if (generate_avro_ || generate_parquet_) {
+    generate_arrow_ = true;
+  }
   if (generate_rust_ && frontend_style_ != FrontendStyle::kC) {
     *error = "rust=true requires frontend=c";
     return false;
   }
+  if (frontend_style_ == FrontendStyle::kC && !PHASER_ENABLE_C) {
+    *error =
+        "frontend=c requested, but protoc-gen-phaser was built without "
+        "PHASER_ENABLE_C (pass --//phaser:enable_c=true)";
+    return false;
+  }
+  if (!RequireFeature(generate_rust_, PHASER_ENABLE_RUST, "rust", "RUST",
+                      error) ||
+      !RequireFeature(generate_python_, PHASER_ENABLE_PYTHON, "python",
+                      "PYTHON", error) ||
+      !RequireFeature(generate_arrow_, PHASER_ENABLE_ARROW, "arrow", "ARROW",
+                      error) ||
+      !RequireFeature(generate_avro_, PHASER_ENABLE_AVRO, "avro", "AVRO",
+                      error) ||
+      !RequireFeature(generate_parquet_, PHASER_ENABLE_PARQUET, "parquet",
+                      "PARQUET", error)) {
+    return false;
+  }
+
+  GeneratorFeatures features;
+  features.c = frontend_style_ == FrontendStyle::kC;
+  features.rust = generate_rust_;
+  features.python = generate_python_;
+  features.arrow = generate_arrow_;
+  features.avro = generate_avro_;
+  features.parquet = generate_parquet_;
+  const GeneratorFeatureScope feature_scope(features);
 
   const FrontendStyle effective_frontend =
       EffectiveFrontendStyle(file, frontend_style_);
@@ -275,7 +342,7 @@ bool CodeGenerator::Generate(
         return false;
       }
     }
-    if (!skip_language_bindings) {
+    if (!skip_language_bindings && generate_python_) {
       std::filesystem::path pyp(filename);
       pyp.replace_extension(".pybind.cc");
       auto python_output =
@@ -359,21 +426,22 @@ bool CodeGenerator::Generate(
     }
   }
 
-  // Write to the streams that protobuf wants
-  std::filesystem::path pyp(filename);
-  pyp.replace_extension(".pybind.cc");
-  std::unique_ptr<google::protobuf::io::ZeroCopyOutputStream> python_output(
-      generator_context->Open(pyp.string()));
-  if (python_output == nullptr) {
-    *error = absl::StrFormat("Failed to open %s for writing", pyp.string());
-    return false;
-  }
-  std::stringstream python_stream;
-  gen.GeneratePython(python_stream);
-
   WriteToZeroCopyStream(header_stream.str(), header_output.get());
   WriteToZeroCopyStream(source_stream.str(), source_output.get());
-  WriteToZeroCopyStream(python_stream.str(), python_output.get());
+
+  if (generate_python_) {
+    std::filesystem::path pyp(filename);
+    pyp.replace_extension(".pybind.cc");
+    std::unique_ptr<google::protobuf::io::ZeroCopyOutputStream> python_output(
+        generator_context->Open(pyp.string()));
+    if (python_output == nullptr) {
+      *error = absl::StrFormat("Failed to open %s for writing", pyp.string());
+      return false;
+    }
+    std::stringstream python_stream;
+    gen.GeneratePython(python_stream);
+    WriteToZeroCopyStream(python_stream.str(), python_output.get());
+  }
   return true;
 }
 

@@ -72,6 +72,9 @@ cc_proto_library(
 phaser_library(
     name = "test_message_phaser",
     add_namespace = "phaser",
+    arrow = True,
+    avro = True,
+    parquet = True,
     python = True,
     runtime = "//phaser/runtime:phaser_runtime",
     deps = [":test_message_proto"],

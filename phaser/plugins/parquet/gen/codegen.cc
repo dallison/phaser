@@ -4,6 +4,7 @@
 
 #include "phaser/compiler/generator_plugin.h"
 #include "phaser/compiler/message_codegen_host.h"
+#include "phaser/generator_features.h"
 
 namespace phaser {
 namespace {
@@ -135,6 +136,7 @@ const GeneratorPlugin kParquetGeneratorPlugin = {
     nullptr,
 };
 
+#if PHASER_ENABLE_PARQUET
 struct ParquetGeneratorPluginRegistrar {
   ParquetGeneratorPluginRegistrar() {
     RegisterGeneratorPlugin(kParquetGeneratorPlugin);
@@ -142,6 +144,7 @@ struct ParquetGeneratorPluginRegistrar {
 };
 
 ParquetGeneratorPluginRegistrar g_parquet_generator_plugin_registrar;
+#endif
 
 }  // namespace
 }  // namespace phaser

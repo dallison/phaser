@@ -6,8 +6,41 @@ load(
     "PHASER_COPTS",
     "PHASER_PROTOBUF_GENERATED_COPTS",
 )
+load("//phaser:features.bzl", "phaser_generator_feature_flags")
 
 package(default_visibility = ["//visibility:public"])
+
+phaser_generator_feature_flags()
+
+config_setting(
+    name = "enable_c_setting",
+    flag_values = {":enable_c": "True"},
+)
+
+config_setting(
+    name = "enable_rust_setting",
+    flag_values = {":enable_rust": "True"},
+)
+
+config_setting(
+    name = "enable_python_setting",
+    flag_values = {":enable_python": "True"},
+)
+
+config_setting(
+    name = "enable_arrow_setting",
+    flag_values = {":enable_arrow": "True"},
+)
+
+config_setting(
+    name = "enable_avro_setting",
+    flag_values = {":enable_avro": "True"},
+)
+
+config_setting(
+    name = "enable_parquet_setting",
+    flag_values = {":enable_parquet": "True"},
+)
 
 proto_library(
     name = "options_proto",
@@ -21,6 +54,11 @@ cc_proto_library(
 )
 
 exports_files(["valgrind.supp"])
+
+cc_library(
+    name = "generator_features",
+    hdrs = ["generator_features.h"],
+)
 
 # True when building with clang, which gates the clang-only -Weverything set in
 # PHASER_COPTS (GCC does not understand -Weverything).
