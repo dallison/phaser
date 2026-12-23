@@ -57,12 +57,17 @@ const Handle<Msg>* AsHandle(const Opaque* msg) {
 
 template <typename Msg, typename Opaque>
 Opaque* BoxNew(size_t initial_size) {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
   try {
     return reinterpret_cast<Opaque*>(
         new Handle<Msg>(NewMessage{}, initial_size));
   } catch (...) {
     return nullptr;
   }
+#else
+  return reinterpret_cast<Opaque*>(
+      new Handle<Msg>(NewMessage{}, initial_size));
+#endif
 }
 
 template <typename Msg, typename Opaque>
@@ -70,20 +75,28 @@ Opaque* BoxView(Msg* view) {
   if (view == nullptr) {
     return nullptr;
   }
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
   try {
     return reinterpret_cast<Opaque*>(new Handle<Msg>(view));
   } catch (...) {
     return nullptr;
   }
+#else
+  return reinterpret_cast<Opaque*>(new Handle<Msg>(view));
+#endif
 }
 
 template <typename Msg, typename Opaque>
 Opaque* BoxValue(Msg owned) {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
   try {
     return reinterpret_cast<Opaque*>(new Handle<Msg>(std::move(owned)));
   } catch (...) {
     return nullptr;
   }
+#else
+  return reinterpret_cast<Opaque*>(new Handle<Msg>(std::move(owned)));
+#endif
 }
 
 template <typename Msg, typename Opaque>

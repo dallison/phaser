@@ -10,7 +10,12 @@ load(
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["phaser_bank_pybind.cc"])
+exports_files([
+    "phaser_bank_pybind.cc",
+    "phaser_c.cc",
+    "phaser_c.h",
+    "phaser_c_handle.h",
+])
 
 # Serializing a message writes without checking for room, trusting the
 # caller to have made enough (see kTrustSerializedSize in wireformat.h).
