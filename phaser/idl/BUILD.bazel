@@ -1,0 +1,75 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("@rules_python//python:defs.bzl", "py_test")
+load("//phaser:copts.bzl", "PHASER_COPTS")
+
+package(default_visibility = ["//visibility:public"])
+
+cc_library(
+    name = "wire",
+    srcs = ["wire.cc"],
+    hdrs = ["wire.h"],
+    copts = PHASER_COPTS,
+    deps = ["//phaser/runtime:wireformat"],
+)
+
+cc_library(
+    name = "parser",
+    srcs = [
+        "lexer.cc",
+        "lexer.h",
+        "linker.cc",
+        "model.h",
+        "options.cc",
+        "parser.cc",
+    ],
+    hdrs = ["parser.h"],
+    copts = PHASER_COPTS,
+    deps = [":wire"],
+)
+
+cc_binary(
+    name = "phaser-protoc",
+    srcs = ["driver.cc"],
+    copts = PHASER_COPTS,
+    deps = [
+        ":parser",
+        ":wire",
+    ],
+)
+
+cc_test(
+    name = "parser_test",
+    srcs = [
+        "parser_errors_test.cc",
+        "parser_test.cc",
+    ],
+    data = ["//phaser:valgrind.supp"],
+    deps = [
+        ":parser",
+        ":wire",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+py_test(
+    name = "driver_test",
+    srcs = ["driver_test.py"],
+    args = ["$(rootpath :phaser-protoc)"],
+    data = [
+        ":phaser-protoc",
+        "//phaser:valgrind.supp",
+    ],
+    tags = ["no-asan"],
+)
+
+cc_test(
+    name = "generated_test",
+    srcs = ["generated_test.cc"],
+    data = ["//phaser:valgrind.supp"],
+    deps = [
+        "//phaser/idl/testdata:batch_phaser",
+        "//phaser/runtime:phaser_bank_protobuf",
+        "//phaser/runtime:wireformat",
+        "@com_google_googletest//:gtest_main",
+    ],
+)

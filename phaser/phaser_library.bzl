@@ -375,7 +375,7 @@ _phaser_gen = rule(
     attrs = {
         "protoc": attr.label(
             executable = True,
-            default = Label("@com_google_protobuf//:protoc"),
+            default = Label("//phaser/idl:phaser-protoc"),
             cfg = "exec",
         ),
         "phaser_plugin": attr.label(
@@ -478,7 +478,9 @@ def phaser_library(
         python = False,
         arrow = False,
         avro = False,
-        parquet = False):
+        parquet = False,
+        protoc = None,
+        phaser_plugin = None):
     """
     Generate a cc_libary for protobuf files specified in deps.
 
@@ -510,6 +512,8 @@ def phaser_library(
             the Arrow plugin runtime. Implied by avro or parquet.
         avro: emit Avro conversion methods (implies arrow).
         parquet: emit Parquet conversion methods (implies arrow).
+        protoc: optional host driver label (defaults to phaser-protoc).
+        phaser_plugin: optional host plugin label (defaults to //phaser/compiler:phaser).
     """
     if frontend == None:
         frontend = "c" if rust else "protobuf"
@@ -534,6 +538,8 @@ def phaser_library(
     phaser = name + "_phaser"
     _phaser_gen(
         name = phaser,
+        protoc = protoc,
+        phaser_plugin = phaser_plugin,
         deps = deps,
         add_namespace = add_namespace,
         direct_header_symlinks = direct_header_symlinks,

@@ -5,7 +5,7 @@
 #include "phaser/compiler/message_codegen_host.h"
 
 #include "absl/strings/escaping.h"
-#include "google/protobuf/descriptor.pb.h"
+#include "phaser/plugins/arrow/gen/arrow_message_codegen.h"
 
 namespace phaser {
 namespace arrow_codegen {
@@ -21,43 +21,43 @@ std::string ArrowQuoted(MessageCodegenHost& host, std::string_view text) {
 }
 
 bool ArrowFieldNullable(MessageCodegenHost& host,
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   if (field->is_repeated() || field->is_map()) {
     return false;
   }
-  if (host.message()->options().map_entry() && field->name() == "key") {
+  if (schema::IsMapEntry(host.message()) && field->name() == "key") {
     return false;
   }
   return true;
 }
 
 const char* ArrowScalarAdd(MessageCodegenHost& host,
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return "AddInt32";
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "AddUInt32";
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "AddInt64";
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "AddUInt64";
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "AddFloat";
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "AddDouble";
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "AddBool";
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_STRING:
       return "AddString";
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return "AddBinary";
     default:
       return nullptr;
@@ -65,32 +65,32 @@ const char* ArrowScalarAdd(MessageCodegenHost& host,
 }
 
 const char* ArrowScalarWrite(MessageCodegenHost& host,
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return "Int32";
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "UInt32";
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "Int64";
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "UInt64";
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "Float";
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "Double";
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "Bool";
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_STRING:
       return "String";
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return "Binary";
     default:
       return nullptr;
@@ -98,14 +98,14 @@ const char* ArrowScalarWrite(MessageCodegenHost& host,
 }
 
 const char* ArrowScalarRead(MessageCodegenHost& host,
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   return ArrowScalarWrite(host, field);
 }
 
 void GenerateArrowSchemaField(MessageCodegenHost& host,
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& name, bool nullable) {
-  if (field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+  if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
       host.IsAny(field)) {
     os << "  builder.BeginStruct(" << name << ", " << ArrowBool(nullable)
        << ");\n";
@@ -126,7 +126,7 @@ void GenerateArrowSchemaField(MessageCodegenHost& host,
     os << "  builder.EndStruct();\n";
     return;
   }
-  if (field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+  if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
     os << "  if (absl::Status _phaser_status = "
        << host.MessageName(field->message_type(), true)
        << "::AppendArrowSchema(builder, " << name << ", " << ArrowBool(nullable)
@@ -150,7 +150,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
     for (size_t i = 0; i < union_field.members.size(); ++i) {
       const auto* arm = union_field.members[i]->field;
       const bool message =
-          arm->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE;
+          arm->type() == schema::FieldDescriptor::TYPE_MESSAGE;
       os << "      if (absl::Status _phaser_status = _phaser_oneof.Child(" << i
          << ")." << (message ? "NullStruct" : "Null")
          << "(); !_phaser_status.ok()) return _phaser_status;\n";
@@ -165,7 +165,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
         }
         const auto* other = union_field.members[j]->field;
         const bool message =
-            other->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE;
+            other->type() == schema::FieldDescriptor::TYPE_MESSAGE;
         os << "      if (absl::Status _phaser_status = _phaser_oneof.Child("
            << j << ")." << (message ? "NullStruct" : "Null")
            << "(); !_phaser_status.ok()) return _phaser_status;\n";
@@ -174,7 +174,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
       os << "        ::phaser::arrow::FieldWriter _phaser_arm = "
             "_phaser_oneof.Child("
          << i << ");\n";
-      if (arm->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+      if (arm->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
         const std::string type = host.MessageName(arm->message_type(), true);
         if (host.IsAny(arm)) {
           os << "        if (absl::Status _phaser_status = "
@@ -188,7 +188,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
              << ">().WriteArrow(_phaser_arm, types); !_phaser_status.ok()) "
                 "return _phaser_status;\n";
         }
-      } else if (arm->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+      } else if (arm->type() == schema::FieldDescriptor::TYPE_ENUM) {
         os << "        if (absl::Status _phaser_status = _phaser_arm."
            << ArrowScalarWrite(host, arm) << "(static_cast<int32_t>("
            << union_field.member_name << ".GetValue<" << i << ", "
@@ -233,7 +233,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
       os << "    for (int _phaser_i = 0; _phaser_i < static_cast<int>("
          << member << ".size()); ++_phaser_i) {\n";
     }
-    if (desc->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+    if (desc->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
         ros_time) {
       os << "      const auto _phaser_item = " << member << "[_phaser_i];\n";
       os << "      if (absl::Status _phaser_status = "
@@ -242,7 +242,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
             "static_cast<int32_t>(_phaser_item.nsec)); !_phaser_status.ok()) "
             "return _phaser_status;\n";
     } else if (desc->type() ==
-               google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+               schema::FieldDescriptor::TYPE_MESSAGE) {
       os << "      const auto _phaser_item = " << member << "[_phaser_i];\n";
       os << "      if (_phaser_item.runtime == nullptr) {\n";
       os << "        if (absl::Status _phaser_status = "
@@ -256,7 +256,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
         os << "_phaser_item.WriteArrow(_phaser_values, types); "
               "!_phaser_status.ok()) return _phaser_status;\n";
       }
-    } else if (desc->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+    } else if (desc->type() == schema::FieldDescriptor::TYPE_ENUM) {
       os << "      if (absl::Status _phaser_status = _phaser_values."
          << ArrowScalarWrite(host, desc) << "(static_cast<int32_t>(" << member
          << "[_phaser_i])); !_phaser_status.ok()) return _phaser_status;\n";
@@ -305,7 +305,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
     return;
   }
 
-  if (desc->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+  if (desc->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
     os << "    if (!" << member << ".IsPresent()) {\n";
     os << "      if (absl::Status _phaser_status = _phaser_child.NullStruct(); "
           "!_phaser_status.ok()) return _phaser_status;\n";
@@ -325,7 +325,7 @@ void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
   os << "    if (" << member << ".IsPresent()) {\n";
   os << "      if (absl::Status _phaser_status = _phaser_child."
      << ArrowScalarWrite(host, desc) << "(";
-  if (desc->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+  if (desc->type() == schema::FieldDescriptor::TYPE_ENUM) {
     os << "static_cast<int32_t>(" << member << ".Get())";
   } else {
     os << member << ".Get()";
@@ -368,7 +368,7 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
       os << "        const ::phaser::arrow::FieldReader _phaser_arm = "
             "_phaser_oneof.Child("
          << i << ");\n";
-      if (arm->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+      if (arm->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
         const std::string type = host.MessageName(arm->message_type(), true);
         if (host.IsAny(arm)) {
           os << "        if (absl::Status _phaser_status = "
@@ -382,17 +382,17 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
              << ">()->ReadArrow(_phaser_arm); !_phaser_status.ok()) return "
                 "_phaser_status;\n";
         }
-      } else if (arm->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+      } else if (arm->type() == schema::FieldDescriptor::TYPE_ENUM) {
         os << "        absl::StatusOr<int32_t> _phaser_value = "
               "_phaser_arm.Int32();\n";
         os << "        if (!_phaser_value.ok()) return _phaser_value.status();\n";
         os << "        " << union_field.member_name << ".Set<" << i
            << ">(static_cast<" << host.EnumName(arm->enum_type())
            << ">(*_phaser_value));\n";
-      } else if (arm->type() == google::protobuf::FieldDescriptor::TYPE_STRING ||
-                 arm->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
+      } else if (arm->type() == schema::FieldDescriptor::TYPE_STRING ||
+                 arm->type() == schema::FieldDescriptor::TYPE_BYTES) {
         const char* read =
-            arm->type() == google::protobuf::FieldDescriptor::TYPE_BYTES
+            arm->type() == schema::FieldDescriptor::TYPE_BYTES
                 ? "Binary"
                 : "String";
         os << "        absl::StatusOr<std::string_view> _phaser_value = "
@@ -456,7 +456,7 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
           "_phaser_child.Element(static_cast<int64_t>(_phaser_i));\n";
     os << "        if (absl::Status _phaser_status = _phaser_element.status(); "
           "!_phaser_status.ok()) return _phaser_status;\n";
-    if (desc->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+    if (desc->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
         host.IsRosFrontend() && host.IsRosIntrinsic(desc) &&
         !host.IsRosHeader(desc->message_type())) {
       os << "        int64_t _phaser_sec = 0;\n";
@@ -478,7 +478,7 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
       }
       os << ");\n";
     } else if (desc->type() ==
-                   google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+                   schema::FieldDescriptor::TYPE_MESSAGE &&
                host.IsAny(desc)) {
       if (fixed) {
         os << "        auto _phaser_slot = " << member << "[_phaser_i];\n";
@@ -491,7 +491,7 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
             "!_phaser_status.ok()) return _phaser_status;\n";
       os << "        }\n";
     } else if (desc->type() ==
-               google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+               schema::FieldDescriptor::TYPE_MESSAGE) {
       if (fixed) {
         os << "        auto _phaser_slot = " << member << "[_phaser_i];\n";
       } else {
@@ -502,7 +502,7 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
             "_phaser_slot.ReadArrow(_phaser_element); !_phaser_status.ok()) "
             "return _phaser_status;\n";
       os << "        }\n";
-    } else if (desc->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+    } else if (desc->type() == schema::FieldDescriptor::TYPE_ENUM) {
       os << "        absl::StatusOr<int32_t> _phaser_value = "
             "_phaser_element.Int32();\n";
       os << "        if (!_phaser_value.ok()) return _phaser_value.status();\n";
@@ -513,10 +513,10 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
         os << "        " << member << ".push_back(static_cast<"
            << host.EnumName(desc->enum_type()) << ">(*_phaser_value));\n";
       }
-    } else if (desc->type() == google::protobuf::FieldDescriptor::TYPE_STRING ||
-               desc->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
+    } else if (desc->type() == schema::FieldDescriptor::TYPE_STRING ||
+               desc->type() == schema::FieldDescriptor::TYPE_BYTES) {
       const char* read =
-          desc->type() == google::protobuf::FieldDescriptor::TYPE_BYTES
+          desc->type() == schema::FieldDescriptor::TYPE_BYTES
               ? "Binary"
               : "String";
       os << "        absl::StatusOr<std::string_view> _phaser_value = "
@@ -599,7 +599,7 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
     return;
   }
 
-  if (desc->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+  if (desc->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
     os << "    if (_phaser_child.IsNull()) {\n";
     os << "      " << member << ".Clear();\n";
     os << "    } else if (absl::Status _phaser_status = ";
@@ -618,15 +618,15 @@ void GenerateArrowReadField(MessageCodegenHost& host, std::ostream& os,
   os << "    if (_phaser_child.IsNull()) {\n";
   os << "      " << member << ".Clear();\n";
   os << "    } else {\n";
-  if (desc->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+  if (desc->type() == schema::FieldDescriptor::TYPE_ENUM) {
     os << "      absl::StatusOr<int32_t> _phaser_value = _phaser_child.Int32();\n";
     os << "      if (!_phaser_value.ok()) return _phaser_value.status();\n";
     os << "      " << member << ".Set(static_cast<" << host.EnumName(desc->enum_type())
        << ">(*_phaser_value));\n";
-  } else if (desc->type() == google::protobuf::FieldDescriptor::TYPE_STRING ||
-             desc->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
+  } else if (desc->type() == schema::FieldDescriptor::TYPE_STRING ||
+             desc->type() == schema::FieldDescriptor::TYPE_BYTES) {
     const char* read =
-        desc->type() == google::protobuf::FieldDescriptor::TYPE_BYTES ? "Binary"
+        desc->type() == schema::FieldDescriptor::TYPE_BYTES ? "Binary"
                                                                       : "String";
     os << "      absl::StatusOr<std::string_view> _phaser_value = "
           "_phaser_child."
@@ -651,7 +651,7 @@ void GenerateArrowCollectField(MessageCodegenHost& host, std::ostream& os,
     bool any_message = false;
     for (const auto& arm : union_field.members) {
       if (arm->field->type() ==
-          google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+          schema::FieldDescriptor::TYPE_MESSAGE) {
         any_message = true;
         break;
       }
@@ -662,7 +662,7 @@ void GenerateArrowCollectField(MessageCodegenHost& host, std::ostream& os,
     os << "  switch (" << union_field.member_name << ".Discriminator()) {\n";
     for (size_t i = 0; i < union_field.members.size(); ++i) {
       const auto* arm = union_field.members[i]->field;
-      if (arm->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+      if (arm->type() != schema::FieldDescriptor::TYPE_MESSAGE) {
         continue;
       }
       const std::string type = host.MessageName(arm->message_type(), true);
@@ -684,7 +684,7 @@ void GenerateArrowCollectField(MessageCodegenHost& host, std::ostream& os,
   }
 
   const auto* desc = field.field;
-  if (desc->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+  if (desc->type() != schema::FieldDescriptor::TYPE_MESSAGE) {
     return;
   }
   if (host.IsRosFrontend() && host.IsRosIntrinsic(desc)) {

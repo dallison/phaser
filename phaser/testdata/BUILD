@@ -356,7 +356,7 @@ sh_test(
     tags = ["manual"],
     srcs = ["invalid_array_size_test.sh"],
     args = [
-        "$(rootpath @com_google_protobuf//:protoc)",
+        "$(rootpath //phaser/idl:phaser-protoc)",
         "$(rootpath //phaser/compiler:phaser)",
         "$(rootpath InvalidArraySize.proto)",
     ],
@@ -365,7 +365,7 @@ sh_test(
         "//phaser:valgrind.supp",
         "//phaser:options_proto",
         "//phaser/compiler:phaser",
-        "@com_google_protobuf//:protoc",
+        "//phaser/idl:phaser-protoc",
         "@com_google_protobuf//:descriptor_proto_srcs",
         "@com_google_protobuf//:well_known_type_protos",
     ],
@@ -376,7 +376,7 @@ sh_test(
     tags = ["manual"],
     srcs = ["invalid_ros_intrinsic_test.sh"],
     args = [
-        "$(rootpath @com_google_protobuf//:protoc)",
+        "$(rootpath //phaser/idl:phaser-protoc)",
         "$(rootpath //phaser/compiler:phaser)",
         "$(rootpath InvalidRosIntrinsic.proto)",
         "$(rootpath InvalidRosIntrinsicOneof.proto)",
@@ -387,7 +387,7 @@ sh_test(
         "RosHeader.proto",
         "//phaser:valgrind.supp",
         "//phaser/compiler:phaser",
-        "@com_google_protobuf//:protoc",
+        "//phaser/idl:phaser-protoc",
         "@com_google_protobuf//:well_known_type_protos",
     ],
 )

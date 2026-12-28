@@ -6,47 +6,18 @@
 
 #include <filesystem>
 #include <iostream>
-#include <string>
 #include <memory>
+#include <string>
 #include <vector>
 
-#include "absl/status/status.h"
-#include "google/protobuf/compiler/code_generator.h"
-#include "google/protobuf/compiler/plugin.h"
-#include "google/protobuf/descriptor.h"
-#include "google/protobuf/io/zero_copy_stream.h"
+#include "phaser/compiler/descriptors.h"
 #include "phaser/compiler/enum_gen.h"
 #include "phaser/compiler/message_gen.h"
+#include "phaser/idl/wire.h"
 
 namespace phaser {
 
-class CodeGenerator : public google::protobuf::compiler::CodeGenerator {
- public:
-  CodeGenerator() = default;
-  bool Generate(const google::protobuf::FileDescriptor* file,
-                const std::string& parameter,
-                google::protobuf::compiler::GeneratorContext* generator_context,
-                std::string* error) const override;
-
-  uint64_t GetSupportedFeatures() const override {
-    return FEATURE_PROTO3_OPTIONAL;
-  }
-  mutable std::string added_namespace_;
-  mutable std::string package_name_;
-  mutable std::string target_name_;
-  // When true, generated message types get a public
-  // `phaser::ActiveMessage active_message` field. Enabled via the
-  // `active_message=true` plugin command-line option (set by
-  // phaser_library(enable_active_message = True)).
-  mutable bool generate_active_message_ = false;
-  mutable bool generate_ros_metadata_ = false;
-  mutable bool generate_rust_ = false;
-  mutable bool generate_python_ = false;
-  mutable bool generate_arrow_ = false;
-  mutable bool generate_avro_ = false;
-  mutable bool generate_parquet_ = false;
-  mutable FrontendStyle frontend_style_ = FrontendStyle::kProtobuf;
-};
+idl::Response Generate(const idl::Request& request);
 
 std::string GeneratedIncludeFilename(const std::filesystem::path& package_name,
                                      const std::filesystem::path& target_name,
@@ -54,7 +25,8 @@ std::string GeneratedIncludeFilename(const std::filesystem::path& package_name,
 
 class Generator {
  public:
-  Generator(const google::protobuf::FileDescriptor* file, const std::string& ns,
+  Generator(const schema::DescriptorSet& descriptors,
+            const schema::FileDescriptor* file, const std::string& ns,
             const std::string& pn, const std::string& tn,
             bool generate_active_message = false,
             FrontendStyle frontend_style = FrontendStyle::kProtobuf,
@@ -72,7 +44,8 @@ class Generator {
   void OpenNamespace(std::ostream& os);
   void CloseNamespace(std::ostream& os);
 
-  const google::protobuf::FileDescriptor* file_;
+  const schema::DescriptorSet& descriptors_;
+  const schema::FileDescriptor* file_;
   std::vector<std::unique_ptr<MessageGenerator>> message_gens_;
   std::vector<std::unique_ptr<EnumGenerator>> enum_gens_;
   const std::string& added_namespace_;

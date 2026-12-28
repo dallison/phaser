@@ -2,7 +2,7 @@
 // All Rights Reserved
 // See LICENSE file for licensing information.
 
-#include "phaser/plugins/ros/ros_codegen_helpers.h"
+#include "phaser/plugins/ros/gen/ros_codegen_helpers.h"
 
 #include <cstdlib>
 #include <string_view>
@@ -10,22 +10,21 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_format.h"
-#include "phaser/options.pb.h"
+#include "phaser/compiler/options.h"
 
 namespace phaser {
 namespace codegen {
 
 bool ReachesThroughSingularFields(
-    const google::protobuf::Descriptor* desc,
-    const google::protobuf::Descriptor* target,
-    absl::flat_hash_set<const google::protobuf::Descriptor*>* visited) {
+    const schema::Descriptor* desc, const schema::Descriptor* target,
+    absl::flat_hash_set<const schema::Descriptor*>* visited) {
   if (!visited->insert(desc).second) {
     return false;
   }
   for (int i = 0; i < desc->field_count(); ++i) {
     const auto* field = desc->field(i);
-    if (field->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE ||
-        field->is_repeated() || field->containing_oneof() != nullptr) {
+    if (field->type() != schema::FieldDescriptor::TYPE_MESSAGE ||
+        field->is_repeated() || field->real_containing_oneof() != nullptr) {
       continue;
     }
     if (field->message_type() == target ||
@@ -35,17 +34,17 @@ bool ReachesThroughSingularFields(
   }
   return false;
 }
-bool ClearReleasesNothing(const google::protobuf::Descriptor* desc) {
+bool ClearReleasesNothing(const schema::Descriptor* desc) {
   for (int i = 0; i < desc->field_count(); ++i) {
     const auto* field = desc->field(i);
     if (field->is_repeated() || field->real_containing_oneof() != nullptr) {
       return false;
     }
     switch (field->type()) {
-      case google::protobuf::FieldDescriptor::TYPE_STRING:
-      case google::protobuf::FieldDescriptor::TYPE_BYTES:
-      case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
-      case google::protobuf::FieldDescriptor::TYPE_GROUP:
+      case schema::FieldDescriptor::TYPE_STRING:
+      case schema::FieldDescriptor::TYPE_BYTES:
+      case schema::FieldDescriptor::TYPE_MESSAGE:
+      case schema::FieldDescriptor::TYPE_GROUP:
         return false;
       default:
         break;
@@ -56,16 +55,16 @@ bool ClearReleasesNothing(const google::protobuf::Descriptor* desc) {
 
 // Whether every field of 'desc' is a singular scalar outside a oneof, so a
 // PhaserWriter can set them all.
-bool HasOnlyPlainScalars(const google::protobuf::Descriptor* desc) {
+bool HasOnlyPlainScalars(const schema::Descriptor* desc) {
   for (int i = 0; i < desc->field_count(); ++i) {
-    if (desc->field(i)->containing_oneof() != nullptr) {
+    if (desc->field(i)->real_containing_oneof() != nullptr) {
       return false;
     }
   }
   return ClearReleasesNothing(desc);
 }
-bool IsFixedWireType(const google::protobuf::FieldDescriptor* field) {
-  using Field = google::protobuf::FieldDescriptor;
+bool IsFixedWireType(const schema::FieldDescriptor* field) {
+  using Field = schema::FieldDescriptor;
   switch (field->type()) {
     case Field::TYPE_FIXED32:
     case Field::TYPE_SFIXED32:
@@ -96,12 +95,10 @@ bool IsRosBuiltinType(const std::string& type) {
   return builtin_types.contains(RosBaseType(type));
 }
 
-std::string RosDataType(const google::protobuf::Descriptor* message) {
-  if (message->options().HasExtension(phaser::ros_message)) {
-    const auto& metadata = message->options().GetExtension(phaser::ros_message);
-    if (!metadata.data_type().empty()) {
-      return metadata.data_type();
-    }
+std::string RosDataType(const schema::Descriptor* message) {
+  const auto metadata = schema::RosMetadata(message);
+  if (!metadata.data_type.empty()) {
+    return metadata.data_type;
   }
   std::string package(message->file()->package());
   constexpr std::string_view suffix = ".proto";
@@ -114,21 +111,18 @@ std::string RosDataType(const google::protobuf::Descriptor* message) {
   return package + "/" + std::string(message->name());
 }
 
-std::string RosArraySuffix(
-    const google::protobuf::FieldDescriptor* field) {
+std::string RosArraySuffix(const schema::FieldDescriptor* field) {
   if (!field->is_repeated()) {
     return "";
   }
-  if (field->options().HasExtension(phaser::array_size)) {
-    return absl::StrFormat("[%u]",
-                           field->options().GetExtension(phaser::array_size));
+  if (const auto size = schema::ArraySize(field)) {
+    return absl::StrFormat("[%u]", *size);
   }
   return "[]";
 }
 
-static std::string InferredRosFieldType(
-    const google::protobuf::FieldDescriptor* field) {
-  using Field = google::protobuf::FieldDescriptor;
+static std::string InferredRosFieldType(const schema::FieldDescriptor* field) {
+  using Field = schema::FieldDescriptor;
   std::string type;
   switch (field->type()) {
     case Field::TYPE_BOOL:
@@ -173,41 +167,32 @@ static std::string InferredRosFieldType(
   return type + RosArraySuffix(field);
 }
 
-std::string RosFieldType(
-    const google::protobuf::FieldDescriptor* field) {
-  if (field->options().HasExtension(phaser::ros_field)) {
-    const auto& metadata = field->options().GetExtension(phaser::ros_field);
-    if (!metadata.type().empty()) {
-      if (field->is_repeated() &&
-          metadata.type().find('[') == std::string::npos) {
-        return metadata.type() + RosArraySuffix(field);
-      }
-      return metadata.type();
+std::string RosFieldType(const schema::FieldDescriptor* field) {
+  const auto metadata = schema::RosMetadata(field);
+  if (!metadata.type.empty()) {
+    if (field->is_repeated() && metadata.type.find('[') == std::string::npos) {
+      return metadata.type + RosArraySuffix(field);
     }
+    return metadata.type;
   }
   return InferredRosFieldType(field);
 }
 
-std::string RosFieldName(
-    const google::protobuf::FieldDescriptor* field) {
-  if (field->options().HasExtension(phaser::ros_field)) {
-    const auto& metadata = field->options().GetExtension(phaser::ros_field);
-    if (!metadata.name().empty()) {
-      return metadata.name();
-    }
+std::string RosFieldName(const schema::FieldDescriptor* field) {
+  const auto metadata = schema::RosMetadata(field);
+  if (!metadata.name.empty()) {
+    return metadata.name;
   }
   return std::string(field->name());
 }
 
-bool IsRosConstantOnlyMessageField(
-    const google::protobuf::FieldDescriptor* field) {
-  if (field->type() != google::protobuf::FieldDescriptor::TYPE_ENUM ||
-      !field->options().HasExtension(phaser::ros_field)) {
+bool IsRosConstantOnlyMessageField(const schema::FieldDescriptor* field) {
+  if (field->type() != schema::FieldDescriptor::TYPE_ENUM) {
     return false;
   }
-  const auto& metadata = field->options().GetExtension(phaser::ros_field);
-  const std::string& definition = metadata.nested_md5_text();
-  if (metadata.nested_data_type().empty() || definition.empty()) {
+  const auto metadata = schema::RosMetadata(field);
+  const std::string& definition = metadata.nested_md5_text;
+  if (metadata.nested_data_type.empty() || definition.empty()) {
     return false;
   }
   bool saw_constant = false;
@@ -233,47 +218,41 @@ bool IsRosConstantOnlyMessageField(
 }
 
 std::vector<std::string> RosConstantDeclarations(
-    const google::protobuf::Descriptor* message) {
-  const auto& message_metadata =
-      message->options().GetExtension(phaser::ros_message);
-  if (!message_metadata.constants().empty()) {
-    return {message_metadata.constants().begin(),
-            message_metadata.constants().end()};
+    const schema::Descriptor* message) {
+  const auto message_metadata = schema::RosMetadata(message);
+  if (!message_metadata.constants.empty()) {
+    return message_metadata.constants;
   }
 
   std::vector<std::string> constants;
   for (int i = 0; i < message->enum_type_count(); ++i) {
     const auto* enum_type = message->enum_type(i);
-    if (!enum_type->options().HasExtension(phaser::ros_enum)) {
+    const auto enum_metadata = schema::RosMetadata(enum_type);
+    if (!enum_metadata.present) {
       continue;
     }
-    const auto& enum_metadata =
-        enum_type->options().GetExtension(phaser::ros_enum);
     for (int j = 0; j < enum_type->value_count(); ++j) {
       const auto* value = enum_type->value(j);
-      const auto& value_metadata =
-          value->options().GetExtension(phaser::ros_enum_value);
-      if (value_metadata.ignore()) {
+      const auto value_metadata = schema::RosMetadata(value);
+      if (value_metadata.ignore) {
         continue;
       }
-      const std::string name = value_metadata.name().empty()
+      const std::string name = value_metadata.name.empty()
                                    ? std::string(value->name())
-                                   : value_metadata.name();
-      const std::string text_value = value_metadata.value().empty()
+                                   : value_metadata.name;
+      const std::string text_value = value_metadata.value.empty()
                                          ? std::to_string(value->number())
-                                         : value_metadata.value();
-      constants.push_back(enum_metadata.type() + " " + name + "=" + text_value);
+                                         : value_metadata.value;
+      constants.push_back(enum_metadata.type + " " + name + "=" + text_value);
     }
   }
   return constants;
 }
 
-std::string RosSourceDefinition(
-    const google::protobuf::Descriptor* message) {
-  const auto& message_metadata =
-      message->options().GetExtension(phaser::ros_message);
-  if (!message_metadata.source_definition().empty()) {
-    return message_metadata.source_definition();
+std::string RosSourceDefinition(const schema::Descriptor* message) {
+  const auto message_metadata = schema::RosMetadata(message);
+  if (!message_metadata.source_definition.empty()) {
+    return message_metadata.source_definition;
   }
   std::string definition;
   for (const auto& constant : RosConstantDeclarations(message)) {
@@ -286,27 +265,25 @@ std::string RosSourceDefinition(
   return definition;
 }
 
-static void AppendRosDependencies(const google::protobuf::Descriptor* message,
+static void AppendRosDependencies(const schema::Descriptor* message,
                                   absl::flat_hash_set<std::string>* seen,
                                   std::string* definition) {
   for (int i = 0; i < message->field_count(); ++i) {
     const auto* field = message->field(i);
-    const auto& field_metadata =
-        field->options().GetExtension(phaser::ros_field);
+    const auto field_metadata = schema::RosMetadata(field);
     if (IsRosBuiltinType(RosFieldType(field))) {
       continue;
     }
 
     std::string data_type;
     std::string source_definition;
-    const google::protobuf::Descriptor* dependency = nullptr;
-    if (!field_metadata.nested_data_type().empty()) {
-      data_type = field_metadata.nested_data_type();
-      source_definition = field_metadata.nested_source_definition().empty()
-                              ? field_metadata.nested_md5_text() + "\n"
-                              : field_metadata.nested_source_definition();
-    } else if (field->type() ==
-               google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+    const schema::Descriptor* dependency = nullptr;
+    if (!field_metadata.nested_data_type.empty()) {
+      data_type = field_metadata.nested_data_type;
+      source_definition = field_metadata.nested_source_definition.empty()
+                              ? field_metadata.nested_md5_text + "\n"
+                              : field_metadata.nested_source_definition;
+    } else if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
       dependency = field->message_type();
       data_type = RosDataType(dependency);
       source_definition = RosSourceDefinition(dependency);
@@ -331,36 +308,34 @@ static void AppendRosDependencies(const google::protobuf::Descriptor* message,
   }
 }
 
-std::string RosFullDefinition(
-    const google::protobuf::Descriptor* message) {
+std::string RosFullDefinition(const schema::Descriptor* message) {
   std::string definition = RosSourceDefinition(message);
   absl::flat_hash_set<std::string> seen;
   AppendRosDependencies(message, &seen, &definition);
   return definition;
 }
 
-std::string ROSPrimitiveCppType(
-    const google::protobuf::FieldDescriptor* field) {
+std::string ROSPrimitiveCppType(const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_BOOL:
       break;
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_GROUP:
       return "";
   }
   std::string ros_type = RosFieldType(field);
@@ -403,34 +378,33 @@ std::string ROSPrimitiveCppType(
   return "";
 }
 
-std::string ProtobufPrimitiveCppType(
-    const google::protobuf::FieldDescriptor* field) {
+std::string ProtobufPrimitiveCppType(const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       return "int32_t";
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "int64_t";
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "uint32_t";
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "uint64_t";
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "double";
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "float";
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "bool";
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_GROUP:
       return "";
   }
   return "";
@@ -450,8 +424,7 @@ size_t ROSCppTypeSize(const std::string& type) {
   }
   return it->second;
 }
-std::string ROSBulkPrimitiveType(
-    const google::protobuf::FieldDescriptor* field) {
+std::string ROSBulkPrimitiveType(const schema::FieldDescriptor* field) {
   const std::string protobuf_type = ProtobufPrimitiveCppType(field);
   return ROSPrimitiveCppType(field) == protobuf_type ? protobuf_type : "";
 }

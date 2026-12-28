@@ -3,6 +3,7 @@
 // See LICENSE file for licensing information.
 
 #pragma once
+#include <cstdint>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -14,7 +15,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
-#include "google/protobuf/descriptor.h"
+#include "phaser/compiler/descriptors.h"
 #include "phaser/compiler/enum_gen.h"
 
 namespace phaser {
@@ -26,7 +27,7 @@ enum class FrontendStyle { kProtobuf, kRos, kC };
 
 struct FieldInfo {
   // Constructor.
-  FieldInfo(const google::protobuf::FieldDescriptor* f, uint32_t o, uint32_t i,
+  FieldInfo(const schema::FieldDescriptor* f, uint32_t o, uint32_t i,
             const std::string& name, const std::string& mtype,
             const std::string& ctype, uint32_t size)
       : field(f),
@@ -38,7 +39,7 @@ struct FieldInfo {
         binary_size(size) {}
   virtual ~FieldInfo() = default;
   virtual bool IsUnion() const { return false; }
-  const google::protobuf::FieldDescriptor* field;
+  const schema::FieldDescriptor* field;
   uint32_t offset;
   uint32_t id;
   std::string member_name;
@@ -53,17 +54,17 @@ struct FieldInfo {
 
 struct UnionInfo : public FieldInfo {
   // Constructor
-  UnionInfo(const google::protobuf::OneofDescriptor* o, uint32_t size,
+  UnionInfo(const schema::OneofDescriptor* o, uint32_t size,
             const std::string& name, const std::string& type)
       : FieldInfo(nullptr, 0, 0, name, type, "", size), oneof(o) {}
   bool IsUnion() const override { return true; }
-  const google::protobuf::OneofDescriptor* oneof;
+  const schema::OneofDescriptor* oneof;
   std::vector<std::shared_ptr<FieldInfo>> members;
 };
 
 class MessageGenerator {
  public:
-  MessageGenerator(const google::protobuf::Descriptor* message,
+  MessageGenerator(const schema::Descriptor* message,
                    const std::string& added_namespace,
                    const std::string& package_name,
                    bool generate_active_message = false,
@@ -113,10 +114,10 @@ class MessageGenerator {
   void FinalizeOffsetsAndSizes();
   // Whether the singular message 'field' is stored inside this message
   // rather than through an offset.
-  bool StoresMessageInline(const google::protobuf::FieldDescriptor* field);
+  bool StoresMessageInline(const schema::FieldDescriptor* field);
   // Whether a message of 'type' can own no more than 'blocks' blocks outside
   // its body, which it takes from 'blocks'.
-  bool OwnsAtMostBlocks(const google::protobuf::Descriptor* type, int& blocks);
+  bool OwnsAtMostBlocks(const schema::Descriptor* type, int& blocks);
   // C++ constant expressions for the field's offset in this message and its
   // id in the field metadata.
   std::string FieldOffset(const FieldInfo& field) const;
@@ -137,7 +138,7 @@ class MessageGenerator {
   void GenerateFieldInitializers(std::ostream& os, const char* sep = ": ");
   void GenerateSizeFunctions(std::ostream& os);
   // The message types this message can reach, starting with itself.
-  std::vector<const google::protobuf::Descriptor*> ReachableMessageTypes()
+  std::vector<const schema::Descriptor*> ReachableMessageTypes()
       const;
   // ReachableMessageTypes() as template arguments.
   std::string MetadataTypeList();
@@ -167,13 +168,13 @@ class MessageGenerator {
   // FieldCType with a leading :: when the type is already qualified, so it
   // still resolves inside `using namespace` of this message's package.
   std::string PythonValueType(
-      const google::protobuf::FieldDescriptor* field);
+      const schema::FieldDescriptor* field);
   void GenerateUnionProtobufAccessors(std::ostream& os);
   void GenerateNestedTypes(std::ostream& os);
   void GenerateFieldNumbers(std::ostream& os);
   void GenerateStreamer(std::ostream& os);
-  bool IsAny(const google::protobuf::Descriptor* desc);
-  bool IsAny(const google::protobuf::FieldDescriptor* field);
+  bool IsAny(const schema::Descriptor* desc);
+  bool IsAny(const schema::FieldDescriptor* field);
   void GenerateCopy(std::ostream& os, bool decl);
   void GenerateDebugString(std::ostream& os);
   void GeneratePhaserBank(std::ostream& os);
@@ -182,71 +183,71 @@ class MessageGenerator {
                          std::shared_ptr<UnionInfo> union_field,
                          int union_index, std::ostream& os);
 
-  std::string EnumName(const google::protobuf::EnumDescriptor* desc);
+  std::string EnumName(const schema::EnumDescriptor* desc);
   // If is_ref is true, it changes how the generator treats google.protobuf.Any.
   // For a reference to a google.protobuf.Any, we use an internal
   // ::phaser::AnyMessage type.
-  std::string MessageName(const google::protobuf::Descriptor* desc,
+  std::string MessageName(const schema::Descriptor* desc,
                           bool is_ref = false);
-  std::string FieldCFieldType(const google::protobuf::FieldDescriptor* field);
-  std::string FieldCType(const google::protobuf::FieldDescriptor* field);
+  std::string FieldCFieldType(const schema::FieldDescriptor* field);
+  std::string FieldCType(const schema::FieldDescriptor* field);
   std::string FieldRepeatedCType(
-      const google::protobuf::FieldDescriptor* field);
+      const schema::FieldDescriptor* field);
   std::string FieldRepeatedVectorCType(
-      const google::protobuf::FieldDescriptor* field);
+      const schema::FieldDescriptor* field);
   std::string FieldRepeatedArrayCType(
-      const google::protobuf::FieldDescriptor* field, int fixed_array_size);
-  std::string FieldUnionCType(const google::protobuf::FieldDescriptor* field);
-  uint32_t FieldBinarySize(const google::protobuf::FieldDescriptor* field);
-  std::string FieldInfoType(const google::protobuf::FieldDescriptor* field);
+      const schema::FieldDescriptor* field, int fixed_array_size);
+  std::string FieldUnionCType(const schema::FieldDescriptor* field);
+  uint32_t FieldBinarySize(const schema::FieldDescriptor* field);
+  std::string FieldInfoType(const schema::FieldDescriptor* field);
   std::string SanitizedIdentifier(const std::string& name) const;
   std::string GeneratedClassName() const;
   std::string FieldAccessorName(const std::string& name) const;
   std::string PresenceAccessorName(const std::string& name) const;
   std::string MemberVariableName(const std::string& proto_name) const;
   std::string OneofVariantTypeName(
-      const google::protobuf::OneofDescriptor* oneof) const;
+      const schema::OneofDescriptor* oneof) const;
   std::string OneofAlternativeTypeName(
-      const google::protobuf::FieldDescriptor* field) const;
-  int GetArraySize(const google::protobuf::FieldDescriptor* field) const;
-  bool UsesArrayFacade(const google::protobuf::FieldDescriptor* field) const;
-  bool IsRosTime(const google::protobuf::Descriptor* desc) const;
-  bool IsRosDuration(const google::protobuf::Descriptor* desc) const;
-  bool IsRosHeader(const google::protobuf::Descriptor* desc) const;
-  bool IsRosIntrinsic(const google::protobuf::FieldDescriptor* field) const;
+      const schema::FieldDescriptor* field) const;
+  int GetArraySize(const schema::FieldDescriptor* field) const;
+  bool UsesArrayFacade(const schema::FieldDescriptor* field) const;
+  bool IsRosTime(const schema::Descriptor* desc) const;
+  bool IsRosDuration(const schema::Descriptor* desc) const;
+  bool IsRosHeader(const schema::Descriptor* desc) const;
+  bool IsRosIntrinsic(const schema::FieldDescriptor* field) const;
   std::string RosIntrinsicFieldType(
-      const google::protobuf::FieldDescriptor* field, bool stored_inline);
+      const schema::FieldDescriptor* field, bool stored_inline);
   std::string RosIntrinsicVectorFieldType(
-      const google::protobuf::FieldDescriptor* field);
+      const schema::FieldDescriptor* field);
   std::string RosIntrinsicArrayFieldType(
-      const google::protobuf::FieldDescriptor* field,
+      const schema::FieldDescriptor* field,
       const std::string& extent);
   std::string RosIntrinsicCType(
-      const google::protobuf::FieldDescriptor* field);
+      const schema::FieldDescriptor* field);
   absl::Status ValidateFieldOptions() const;
   absl::Status ValidateRosMetadataOptions() const;
   absl::Status ValidateArraySizeOption(
-      const google::protobuf::FieldDescriptor* field) const;
+      const schema::FieldDescriptor* field) const;
   absl::Status ValidateRosHeaderDescriptor() const;
   bool IsRosFrontend() const {
     return frontend_style_ == FrontendStyle::kRos;
   }
   bool IsCFrontend() const { return frontend_style_ == FrontendStyle::kC; }
-  void EmitCField(const google::protobuf::FieldDescriptor* field,
+  void EmitCField(const schema::FieldDescriptor* field,
                   std::ostream& decl, std::ostream& def,
                   std::ostream* rust_extern, std::ostream* rust_body,
                   std::vector<std::string>* declared_types,
                   const std::string& self_prefix, const std::string& self_cxx,
                   const std::string& self_raw);
-  std::string CppMessageType(const google::protobuf::Descriptor* desc) const;
-  std::string CppEnumType(const google::protobuf::EnumDescriptor* desc) const;
-  std::string RustMessageType(const google::protobuf::Descriptor* desc) const;
+  std::string CppMessageType(const schema::Descriptor* desc) const;
+  std::string CppEnumType(const schema::EnumDescriptor* desc) const;
+  std::string RustMessageType(const schema::Descriptor* desc) const;
 
-  const google::protobuf::Descriptor* message_;
+  const schema::Descriptor* message_;
   std::vector<std::unique_ptr<MessageGenerator>> nested_message_gens_;
   std::vector<std::unique_ptr<EnumGenerator>> enum_gens_;
   std::vector<std::shared_ptr<FieldInfo>> fields_;
-  std::map<const google::protobuf::OneofDescriptor*, std::shared_ptr<UnionInfo>>
+  std::map<const schema::OneofDescriptor*, std::shared_ptr<UnionInfo>>
       unions_;
   std::vector<std::shared_ptr<FieldInfo>> fields_in_order_;
   uint32_t binary_size_ = 4;

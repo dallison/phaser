@@ -1,14 +1,13 @@
 # CMakeLists.txt for the phaser project
 #
-# Builds the phaser runtime library, the protoc-gen-phaser protoc plugin, and
+# Builds the phaser runtime library, phaser-protoc and protoc-gen-phaser, and
 # provides phaser_add_library() to generate a C++ library from .proto files.
 #
 # A parent project that already provides Abseil (absl::*), cpp_toolbelt
-# (toolbelt) and protobuf (protobuf::libprotoc, protobuf::protoc) targets is
+# (toolbelt) and protobuf (protobuf::libprotobuf) targets is
 # used as is.  Missing dependencies are fetched with FetchContent.
 #
-# When cross-compiling, the plugin must run on the build host, so it is not
-# built.  Build it for the host separately and pass its path in
+# When cross-compiling, pass the host tools in PHASER_PROTOC_EXECUTABLE and
 # PHASER_PLUGIN_EXECUTABLE.
 
 cmake_minimum_required(VERSION 3.15)
@@ -23,8 +22,12 @@ if(CMAKE_CROSSCOMPILING)
 else()
     set(PHASER_BUILD_COMPILER_DEFAULT ON)
 endif()
-option(PHASER_BUILD_COMPILER "Build the protoc-gen-phaser plugin"
+option(PHASER_BUILD_COMPILER "Build phaser-protoc and protoc-gen-phaser"
        ${PHASER_BUILD_COMPILER_DEFAULT})
+set(PHASER_DESCRIPTOR_BACKEND "standalone" CACHE STRING
+    "Descriptor implementation in protoc-gen-phaser")
+set_property(CACHE PHASER_DESCRIPTOR_BACKEND PROPERTY STRINGS standalone google)
+set(PHASER_PROTOC_EXECUTABLE "" CACHE FILEPATH "Host plugin driver")
 set(PHASER_PLUGIN_EXECUTABLE "" CACHE FILEPATH
     "Host protoc-gen-phaser used when the plugin is not built here")
 option(PHASER_TRUST_SERIALIZED_SIZE
@@ -55,18 +58,27 @@ if(NOT TARGET toolbelt)
     FetchContent_MakeAvailable(cpp_toolbelt)
 endif()
 
-if(PHASER_BUILD_COMPILER AND NOT TARGET protobuf::libprotoc)
-    set(protobuf_BUILD_TESTS OFF CACHE INTERNAL "")
+function(phaser_require_protobuf)
+    if(TARGET protobuf::libprotobuf)
+        return()
+    endif()
+    set(protobuf_BUILD_TESTS OFF)
+    set(protobuf_BUILD_PROTOC_BINARIES OFF)
+    set(protobuf_BUILD_LIBPROTOC OFF)
+    set(protobuf_BUILD_LIBUPB OFF)
+    set(protobuf_INSTALL OFF)
     FetchContent_Declare(
         protobuf
         GIT_REPOSITORY https://github.com/protocolbuffers/protobuf.git
         GIT_TAG v34.1
     )
     FetchContent_MakeAvailable(protobuf)
-endif()
+endfunction()
 
 # --- Runtime library ---
 add_library(phaser_runtime STATIC
+    phaser/runtime/payload_buffer.cc
+    phaser/runtime/message_property.cc
     phaser/runtime/md5.cc
     phaser/runtime/message.cc
     phaser/runtime/phaser_bank.cc
@@ -87,44 +99,36 @@ if(PHASER_TRUST_SERIALIZED_SIZE)
         PHASER_TRUST_SERIALIZED_SIZE)
 endif()
 
-# --- protoc plugin ---
+# --- Host tools ---
 if(PHASER_BUILD_COMPILER)
-    if(DEFINED protobuf_SOURCE_DIR)
-        set(PHASER_PROTOBUF_IMPORT_DIR "${protobuf_SOURCE_DIR}/src" CACHE PATH
-            "Directory containing google/protobuf/*.proto")
-    else()
-        set(PHASER_PROTOBUF_IMPORT_DIR "" CACHE PATH
-            "Directory containing google/protobuf/*.proto")
-    endif()
-    if(NOT PHASER_PROTOBUF_IMPORT_DIR)
-        message(FATAL_ERROR
-            "Set PHASER_PROTOBUF_IMPORT_DIR to the directory containing "
-            "google/protobuf/descriptor.proto")
-    endif()
-
-    set(PHASER_OPTIONS_SRC "${CMAKE_CURRENT_BINARY_DIR}/phaser/options.pb.cc")
-    set(PHASER_OPTIONS_HDR "${CMAKE_CURRENT_BINARY_DIR}/phaser/options.pb.h")
-    add_custom_command(
-        OUTPUT ${PHASER_OPTIONS_SRC} ${PHASER_OPTIONS_HDR}
-        COMMAND $<TARGET_FILE:protobuf::protoc>
-        ARGS --cpp_out=${CMAKE_CURRENT_BINARY_DIR}
-             --proto_path=${CMAKE_CURRENT_SOURCE_DIR}
-             --proto_path=${PHASER_PROTOBUF_IMPORT_DIR}
-             ${CMAKE_CURRENT_SOURCE_DIR}/phaser/options.proto
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/phaser/options.proto protobuf::protoc
-        COMMENT "Generating C++ code from phaser/options.proto"
+    add_library(phaser_idl_wire STATIC phaser/idl/wire.cc)
+    target_include_directories(phaser_idl_wire PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(phaser_idl_wire PRIVATE
+        absl::status absl::statusor absl::str_format absl::span)
+    add_executable(phaser-protoc
+        phaser/idl/driver.cc
+        phaser/idl/lexer.cc
+        phaser/idl/linker.cc
+        phaser/idl/options.cc
+        phaser/idl/parser.cc
     )
+    target_link_libraries(phaser-protoc PRIVATE phaser_idl_wire)
 
     add_executable(protoc-gen-phaser
+        phaser/compiler/descriptors.cc
         phaser/compiler/enum_gen.cc
         phaser/compiler/gen.cc
+        phaser/compiler/generator_plugin.cc
         phaser/compiler/main.cc
         phaser/compiler/message_gen.cc
-        ${PHASER_OPTIONS_SRC}
-    )
-    target_include_directories(protoc-gen-phaser PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_BINARY_DIR}
+        phaser/compiler/message_gen_c.cc
+        phaser/compiler/message_gen_python.cc
+        phaser/compiler/options.cc
+        phaser/plugins/protobuf/gen/codegen.cc
+        phaser/plugins/protobuf/gen/protobuf_wire_codegen.cc
+        phaser/plugins/ros/gen/codegen.cc
+        phaser/plugins/ros/gen/ros_codegen_helpers.cc
+        phaser/plugins/ros/gen/ros_wire_codegen.cc
     )
     target_link_libraries(protoc-gen-phaser PRIVATE
         absl::flat_hash_map
@@ -133,9 +137,15 @@ if(PHASER_BUILD_COMPILER)
         absl::statusor
         absl::strings
         absl::str_format
-        protobuf::libprotoc
-        protobuf::libprotobuf
+        phaser_idl_wire
     )
+    if(PHASER_DESCRIPTOR_BACKEND STREQUAL "google")
+        phaser_require_protobuf()
+        target_compile_definitions(protoc-gen-phaser PRIVATE PHASER_USE_GOOGLE_DESCRIPTORS=1)
+        target_link_libraries(protoc-gen-phaser PRIVATE protobuf::libprotobuf)
+    elseif(NOT PHASER_DESCRIPTOR_BACKEND STREQUAL "standalone")
+        message(FATAL_ERROR "PHASER_DESCRIPTOR_BACKEND must be standalone or google")
+    endif()
 endif()
 
 # phaser_add_library(<name>
@@ -160,7 +170,7 @@ endif()
 # a short header, so "proto/foo.proto" is included as "proto/foo.phaser.h".
 # PACKAGE defaults to the directory of the first file in PROTOS.
 #
-# PROTOC defaults to the protobuf::protoc target.  PLUGIN defaults to the
+# PROTOC defaults to PHASER_PROTOC_EXECUTABLE or phaser-protoc. PLUGIN defaults to the
 # protoc-gen-phaser target, or PHASER_PLUGIN_EXECUTABLE when that is set.
 function(phaser_add_library name)
     cmake_parse_arguments(ARG ""
@@ -181,11 +191,17 @@ function(phaser_add_library name)
 
     set(tool_depends)
     if(NOT ARG_PROTOC)
-        if(NOT TARGET protobuf::protoc)
+        if(PHASER_PROTOC_EXECUTABLE)
+            set(ARG_PROTOC "${PHASER_PROTOC_EXECUTABLE}")
+        elseif(TARGET phaser-protoc)
+            set(ARG_PROTOC $<TARGET_FILE:phaser-protoc>)
+            list(APPEND tool_depends phaser-protoc)
+        elseif(TARGET protobuf::protoc)
+            set(ARG_PROTOC $<TARGET_FILE:protobuf::protoc>)
+            list(APPEND tool_depends protobuf::protoc)
+        else()
             message(FATAL_ERROR "phaser_add_library(${name}) needs PROTOC")
         endif()
-        set(ARG_PROTOC $<TARGET_FILE:protobuf::protoc>)
-        list(APPEND tool_depends protobuf::protoc)
     endif()
     if(NOT ARG_PLUGIN)
         if(PHASER_PLUGIN_EXECUTABLE)
@@ -261,9 +277,17 @@ function(phaser_add_library name)
         VERBATIM
     )
 
+    # Runtime reflection, unlike standalone host generation, uses libprotobuf.
+    if(NOT TARGET phaser_bank_protobuf)
+        phaser_require_protobuf()
+        get_target_property(phaser_dir phaser_runtime SOURCE_DIR)
+        add_library(phaser_bank_protobuf STATIC
+            "${phaser_dir}/phaser/runtime/phaser_bank_protobuf.cc")
+        target_link_libraries(phaser_bank_protobuf PUBLIC phaser_runtime protobuf::libprotobuf)
+    endif()
     add_library(${name} STATIC ${outputs} ${short_headers})
     target_include_directories(${name} PUBLIC "${out_dir}")
-    target_link_libraries(${name} PUBLIC phaser_runtime)
+    target_link_libraries(${name} PUBLIC phaser_bank_protobuf)
     if(ARG_COMPILE_OPTIONS)
         target_compile_options(${name} PRIVATE ${ARG_COMPILE_OPTIONS})
     endif()

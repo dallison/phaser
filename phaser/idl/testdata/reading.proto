@@ -1,0 +1,16 @@
+syntax = "proto2";
+package idltest.legacy;
+
+message Reading {
+  required uint32 sensor_id = 1;
+  repeated uint32 samples = 2;
+  repeated sint32 changes = 3 [packed = true];
+  optional int32 scale = 4 [default = -0x10];
+  reserved 5 to 8, 12;
+  reserved "old_value";
+  extensions 100 to 199;
+}
+
+extend Reading {
+  optional string units = 100;
+}

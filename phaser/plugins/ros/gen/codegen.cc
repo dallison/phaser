@@ -6,7 +6,7 @@
 #include "phaser/compiler/message_codegen_host.h"
 #include "phaser/plugins/ros/gen/ros_wire_codegen.h"
 
-#include "phaser/options.pb.h"
+#include "phaser/compiler/options.h"
 
 namespace phaser {
 
@@ -34,8 +34,7 @@ void EmitRosBankInfoFields(MessageGenerator& generator, std::ostream& os) {
   os << "  .protobuf_to_ros = " << name << "::ProtobufToROS,\n";
   os << "  .phaser_to_ros = " << name << "::PhaserToROS,\n";
   const bool has_ros_metadata =
-      host.generate_ros_metadata() ||
-      host.message()->options().HasExtension(phaser::ros_message);
+      host.generate_ros_metadata() || schema::RosMetadata(host.message()).present;
   if (has_ros_metadata) {
     os << "  .ros_data_type = " << name << "::RosDataType,\n";
     os << "  .ros_md5 = " << name << "::RosMd5,\n";

@@ -31,8 +31,9 @@ Other features include:
 11. Bazel integration and modern C++17 with Google Abseil
 
 ## How Phaser works
-Phaser works as a plugin for the Protocol Buffers compiler (protoc).  This means that protoc
-does the parsing of the `.proto` files and hands off to Phaser to generate code.
+Phaser uses the standard Protocol Buffers compiler plugin protocol. By default,
+`phaser-protoc` parses `.proto` files and sends descriptors to the Phaser plugin
+to generate code. You can also use upstream `protoc` with the same plugin.
 The C++ classes are the implementation. Python, C, and Rust are generated views
 of the protobuf-style accessors. The ROS public-field frontend stays C++ only.
 
@@ -165,14 +166,12 @@ classes will have the namespace `phaser` added to them to distinguish them from 
 messages (this is optional).  If `Foo.proto` is in the package `foo.bar`, the class names will be in the
 namespace `::foo::bar::phaser`.
 
-If you want to use a different build system, you will need to make all the things that Phaser needs
-available somehow and run the `protoc` command yourself (Abseil, libprotobuf, etc).  
-Phaser runs as a protoc plugin.  To run it use the following command format:
+To run the plugin outside the build rules, use this command format:
 
 ```
-$ protoc --plugin=protoc-gen-phaser=DIR/bin/phaser/compiler/phaser \
+$ phaser-protoc --plugin=protoc-gen-phaser=DIR/phaser \
     --phaser_out=frontend=protobuf,add_namespace=NS,package_name=PACKAGE,target_name=TARGET:OUTPUT_DIR \
-    -I IPATH...
+    -I IPATH \
     FILE ...
 ```
 You need to specify:
@@ -184,7 +183,19 @@ You need to specify:
 5. OUTPUT_DIR: the root of the output directory
 6. IPATH: import path (use one -I for each)
 
-If you want to see all the options to `protoc`, run `protoc --help`.
+`phaser-protoc --help` lists the plugin driver options. The driver reads
+proto2 and proto3, including imported schema sources. It does not bundle the
+Google well-known schemas: supply their import root when needed. For example,
+`phaser/options.proto` imports `google/protobuf/descriptor.proto`.
+`--proto_path=PREFIX=DIR` maps a virtual import prefix to a directory.
+`@FILE` reads one argument per line. `--phaser_opt=...` appends parameters to
+each `--phaser_out`. Multiple plugins can share an output directory and use
+insertion points. Every `--NAME_out` requires an external `protoc-gen-NAME`.
+
+Only the generator descriptor API is selectable. Set Bazel's
+`--//phaser:descriptor_backend=google` or CMake's
+`-DPHASER_DESCRIPTOR_BACKEND=google` to build the plugin with `libprotobuf`.
+The default `standalone` backend and the driver use Phaser's own descriptors.
 
 The output will be placed in the path `OUTPUT_DIR/PACKAGE/TARGET`.
 

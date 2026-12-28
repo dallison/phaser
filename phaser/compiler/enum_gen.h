@@ -11,13 +11,13 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
-#include "google/protobuf/descriptor.h"
+#include "phaser/compiler/descriptors.h"
 
 namespace phaser {
 
 class EnumGenerator {
  public:
-  EnumGenerator(const google::protobuf::EnumDescriptor* e) : enum_(e) {}
+  EnumGenerator(const schema::EnumDescriptor* e) : enum_(e) {}
 
   void GenerateHeader(std::ostream& os);
   // py::enum_ registration. The surrounding function has a using-directive for
@@ -26,7 +26,7 @@ class EnumGenerator {
 
  private:
   friend class MessageGenerator;
-  const google::protobuf::EnumDescriptor* enum_;
+  const schema::EnumDescriptor* enum_;
   std::vector<std::unique_ptr<EnumGenerator>> nested_enum_gens_;
 };
 

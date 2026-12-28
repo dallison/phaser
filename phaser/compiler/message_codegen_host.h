@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-#include "google/protobuf/descriptor.h"
+#include "phaser/compiler/descriptors.h"
 #include "phaser/compiler/generator_plugin.h"
 #include "phaser/compiler/message_gen.h"
 
@@ -29,7 +29,7 @@ class MessageCodegenHost {
   explicit MessageCodegenHost(MessageGenerator& generator)
       : generator_(generator) {}
 
-  const google::protobuf::Descriptor* message() const {
+  const schema::Descriptor* message() const {
     return generator_.message_;
   }
 
@@ -45,51 +45,51 @@ class MessageCodegenHost {
     return generator_.fields_;
   }
 
-  const std::map<const google::protobuf::OneofDescriptor*,
+  const std::map<const schema::OneofDescriptor*,
                  std::shared_ptr<UnionInfo>>& unions() const {
     return generator_.unions_;
   }
 
-  std::string MessageName(const google::protobuf::Descriptor* desc,
+  std::string MessageName(const schema::Descriptor* desc,
                           bool is_ref = false) const {
     return generator_.MessageName(desc, is_ref);
   }
 
-  std::string FieldCType(const google::protobuf::FieldDescriptor* field) const {
+  std::string FieldCType(const schema::FieldDescriptor* field) const {
     return generator_.FieldCType(field);
   }
 
-  std::string EnumName(const google::protobuf::EnumDescriptor* desc) const {
+  std::string EnumName(const schema::EnumDescriptor* desc) const {
     return generator_.EnumName(desc);
   }
 
-  bool IsAny(const google::protobuf::FieldDescriptor* field) const {
+  bool IsAny(const schema::FieldDescriptor* field) const {
     return generator_.IsAny(field);
   }
 
-  bool UsesArrayFacade(const google::protobuf::FieldDescriptor* field) const {
+  bool UsesArrayFacade(const schema::FieldDescriptor* field) const {
     return generator_.UsesArrayFacade(field);
   }
 
-  int GetArraySize(const google::protobuf::FieldDescriptor* field) const {
+  int GetArraySize(const schema::FieldDescriptor* field) const {
     return generator_.GetArraySize(field);
   }
 
   bool IsRosFrontend() const { return generator_.IsRosFrontend(); }
 
-  bool IsRosIntrinsic(const google::protobuf::FieldDescriptor* field) const {
+  bool IsRosIntrinsic(const schema::FieldDescriptor* field) const {
     return generator_.IsRosIntrinsic(field);
   }
 
-  bool IsRosHeader(const google::protobuf::Descriptor* desc) const {
+  bool IsRosHeader(const schema::Descriptor* desc) const {
     return generator_.IsRosHeader(desc);
   }
 
-  bool IsRosDuration(const google::protobuf::Descriptor* desc) const {
+  bool IsRosDuration(const schema::Descriptor* desc) const {
     return generator_.IsRosDuration(desc);
   }
 
-  bool IsRosTime(const google::protobuf::Descriptor* desc) const {
+  bool IsRosTime(const schema::Descriptor* desc) const {
     return generator_.IsRosTime(desc);
   }
 

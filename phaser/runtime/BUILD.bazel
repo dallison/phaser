@@ -53,6 +53,19 @@ cc_test(
 )
 
 cc_library(
+    name = "wireformat",
+    hdrs = ["wireformat.h"],
+    deps = [
+        ":payload_buffer",
+        "@com_google_absl//absl/base:core_headers",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings:str_format",
+        "@com_google_absl//absl/types:span",
+    ],
+)
+
+cc_library(
     name = "phaser_runtime",
     srcs = [
         "message_property.cc",
@@ -80,12 +93,12 @@ cc_library(
         "ros_wireformat.h",
         "union.h",
         "vectors.h",
-        "wireformat.h",
         "phaser_bank.h",
         "ros.h",
     ],
     deps = [
         ":payload_buffer",
+        ":wireformat",
         "@com_google_absl//absl/base:core_headers",
         "@com_google_absl//absl/base:no_destructor",
         "@com_google_absl//absl/container:flat_hash_map",

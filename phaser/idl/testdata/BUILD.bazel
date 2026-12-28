@@ -1,0 +1,22 @@
+load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
+load("//phaser:phaser_library.bzl", "phaser_library")
+
+package(default_visibility = ["//phaser/idl:__pkg__"])
+
+# Use the real generation action, with no cc_proto_library for either fixture.
+proto_library(
+    name = "reading_proto",
+    srcs = ["reading.proto"],
+)
+
+proto_library(
+    name = "batch_proto",
+    srcs = ["batch.proto"],
+    deps = [":reading_proto"],
+)
+
+phaser_library(
+    name = "batch_phaser",
+    add_namespace = "generated",
+    deps = [":batch_proto"],
+)

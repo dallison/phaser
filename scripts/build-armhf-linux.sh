@@ -41,6 +41,7 @@ if [[ ${run_tests} -eq 1 ]]; then
   exclude=(
     //phaser:perf_test
     //phaser:receive_fuzz_test
+    //phaser/idl:driver_test
     //phaser/runtime:phaser_bank_py_test
     //phaser/testdata:phaser_python_test
     //phaser/testdata:phaser_rust_test

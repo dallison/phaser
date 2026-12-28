@@ -158,7 +158,7 @@ void Generator::GeneratePython(std::ostream& os) {
 }
 
 std::string MessageGenerator::PythonValueType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   std::string type = FieldCType(field);
   if (type.find("::") != std::string::npos && type.compare(0, 2, "::") != 0) {
     return "::" + type;
@@ -200,8 +200,8 @@ void MessageGenerator::GeneratePythonClasses(std::ostream& os) {
 
 void MessageGenerator::GeneratePythonField(
     std::ostream& os, const std::shared_ptr<FieldInfo>& field) {
-  const google::protobuf::FieldDescriptor* desc = field->field;
-  if (desc->type() == google::protobuf::FieldDescriptor::TYPE_GROUP) {
+  const schema::FieldDescriptor* desc = field->field;
+  if (desc->type() == schema::FieldDescriptor::TYPE_GROUP) {
     std::cerr << "Groups are not supported\n";
     exit(1);
   }
@@ -209,11 +209,11 @@ void MessageGenerator::GeneratePythonField(
   const std::string accessor = FieldAccessorName(proto);
   const std::string cls = MessageName(message_);
   const bool bytes =
-      desc->type() == google::protobuf::FieldDescriptor::TYPE_BYTES;
+      desc->type() == schema::FieldDescriptor::TYPE_BYTES;
   const bool text =
-      bytes || desc->type() == google::protobuf::FieldDescriptor::TYPE_STRING;
+      bytes || desc->type() == schema::FieldDescriptor::TYPE_STRING;
   const bool message =
-      desc->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE;
+      desc->type() == schema::FieldDescriptor::TYPE_MESSAGE;
 
   if (desc->is_repeated()) {
     if (message) {
