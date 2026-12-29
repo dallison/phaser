@@ -105,10 +105,8 @@ struct File {
   std::set<File*> visible, exported;
   Node root;
 
-  File(const std::string& path, std::string_view text)
-      : name(path),
-        tokens(Lex(path, text)),
-        root(Decl::File, this, nullptr, &tokens.front(), {}) {}
+  explicit File(const std::string& path)
+      : name(path), root(Decl::File, this, nullptr, nullptr, {}) {}
 };
 
 [[noreturn]] inline void Fail(const File& file, const Token& token,
@@ -125,7 +123,9 @@ using Symbols = std::map<std::string, Node*>;
 // Fully qualified names (including keys in Symbols) have a leading dot.
 Node* Resolve(const Symbols& symbols, const Node& context,
               const std::string& name, bool types_only = false);
-void Parse(File& file);
+int Scalar(const std::string& type);
+void Parse(File& file, std::string_view text);
+void ParseRos(File& file, std::string_view text);
 void EncodeOptions(Node& node, const Symbols& symbols);
 
 }  // namespace phaser::idl

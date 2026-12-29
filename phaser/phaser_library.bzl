@@ -1,11 +1,13 @@
 """
-This module provides a rule to generate phaser message files from proto_library targets.
+Generate Phaser messages from proto_library and numbered ROS ros_msg_library targets.
 """
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@com_google_protobuf//bazel/common:proto_info.bzl", "ProtoInfo")
 load("@pybind11_bazel//:build_defs.bzl", "pybind_extension")
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_rust//rust:defs.bzl", "rust_library")
 
 MessageInfo = provider(fields = [
@@ -18,7 +20,51 @@ MessageInfo = provider(fields = [
 
 PhaserGenInfo = provider(fields = ["rust_files"])
 
+_RosMsgInfo = provider(fields = ["direct_sources", "transitive_sources"])
+
+def _schema_info(target):
+    if _RosMsgInfo in target:
+        return target[_RosMsgInfo]
+    if ProtoInfo in target:
+        return target[ProtoInfo]
+    return None
+
+def _ros_msg_library_impl(ctx):
+    for src in ctx.files.srcs:
+        if not src.is_source:
+            fail("ros_msg_library requires source files, got " + src.path)
+        _ros_msg_base(src)
+
+    # Numbered messages use Phaser field options even if no explicit proto
+    # dependencies were requested. Pull in descriptor.proto via options_proto.
+    imports = [ctx.attr._options_proto[ProtoInfo].transitive_sources]
+    imports.extend([_schema_info(dep).transitive_sources for dep in ctx.attr.deps])
+    return [
+        DefaultInfo(files = depset(ctx.files.srcs)),
+        _RosMsgInfo(
+            direct_sources = ctx.files.srcs,
+            transitive_sources = depset(direct = ctx.files.srcs, transitive = imports),
+        ),
+    ]
+
+ros_msg_library = rule(
+    doc = "Group numbered <package>/msg/<Type>.msg sources for phaser_library.",
+    implementation = _ros_msg_library_impl,
+    attrs = {
+        "srcs": attr.label_list(allow_files = [".msg"], mandatory = True, allow_empty = False),
+        "deps": attr.label_list(
+            doc = "Imported ros_msg_library or proto_library targets, including well-known types.",
+            providers = [[_RosMsgInfo], [ProtoInfo]],
+        ),
+        "_options_proto": attr.label(
+            default = Label("//phaser:options_proto"),
+            providers = [ProtoInfo],
+        ),
+    },
+)
+
 def _python_register_symbol(base):
+    # Match PythonRegisterSymbol: only .proto is stripped; .msg becomes _msg.
     stem = base[:-len(".proto")] if base.endswith(".proto") else base
     chars = []
     for i in range(len(stem)):
@@ -136,19 +182,30 @@ def _phaser_action(
         mnemonic = "Phaser",
     )
 
-# This aspect generates the MessageInfo provider containing the files we
-# will generate from running the Phaser plugin.
 def _to_list(value):
     if type(value) == "list":
         return value
     return value.to_list()
 
-def _proto_output_base(source_file):
+def _repository_path(source_file):
     file_path = source_file.short_path
     if file_path.startswith("../"):
         # Strip Bazel's ../<repo>/ prefix for external-repository sources.
         # Otherwise it escapes target_name and collides across frontends.
         file_path = file_path.split("/", 2)[2]
+    return file_path
+
+def _ros_msg_base(source_file):
+    # Match the driver's import name regardless of where the BUILD file sits.
+    parts = _repository_path(source_file).split("/")
+    if len(parts) < 3 or parts[-2] != "msg" or source_file.extension != "msg":
+        fail("expected <package>/msg/<Type>.msg, got " + source_file.short_path)
+    return "/".join(parts[-3:])
+
+def _message_output_base(source_file):
+    if source_file.extension == "msg":
+        return _ros_msg_base(source_file)
+    file_path = _repository_path(source_file)
     if "_virtual_imports" in file_path:
         # For a file that is not in this package, we need to generate the
         # output in our package.
@@ -162,8 +219,7 @@ def _proto_output_base(source_file):
         file_path = v[1].split("/", 1)[1]
     return file_path
 
-def _skip_phaser_generation(source_file):
-    base = _proto_output_base(source_file)
+def _skip_phaser_generation(base):
     if base.endswith("google/protobuf/descriptor.proto"):
         return True
     if base.endswith("phaser/options.proto"):
@@ -174,29 +230,33 @@ def _phaser_aspect_impl(target, ctx):
     direct_sources = []
     transitive_sources = depset()
     cpp_outputs = []
-    symlink_headers = []
+    symlink_headers = {}
     python_registers = []
 
-    def add_output(base, symlink):
+    def add_output(base, source, direct):
         # Optional language outputs (.pybind.cc, .phaser.c.h, .rs) are declared
         # by _phaser_impl when the matching phaser_library attrs are set.
         cpp_outputs.append(paths.replace_extension(base, ".phaser.cc"))
         header = paths.replace_extension(base, ".phaser.h")
         cpp_outputs.append(header)
-        if symlink:
-            symlink_headers.append(header)
+        if direct:
+            # Short includes follow the source tree, even though a .msg's
+            # generated path only retains the last three components.
+            alias = _repository_path(source) if source.extension == "msg" else base
+            symlink_headers[header] = paths.replace_extension(alias, ".phaser.h")
 
-    if ProtoInfo in target:
-        transitive_sources = target[ProtoInfo].transitive_sources
-        direct_paths = {s.path: True for s in _to_list(target[ProtoInfo].direct_sources)}
+    info = _schema_info(target)
+    if info:
+        transitive_sources = info.transitive_sources
+        direct_paths = {s.path: True for s in _to_list(info.direct_sources)}
         source_bases = []
         for s in _to_list(transitive_sources):
-            if _skip_phaser_generation(s):
+            base = _message_output_base(s)
+            if _skip_phaser_generation(base):
                 continue
             direct_sources.append(s)
-            base = _proto_output_base(s)
             source_bases.append(base)
-            add_output(base, s.path in direct_paths)
+            add_output(base, s, s.path in direct_paths)
 
         # Dependency protos first, then anything else this target imports, then
         # this target's own files. Each register function binds its classes
@@ -215,10 +275,11 @@ def _phaser_aspect_impl(target, ctx):
                     for sym in dep[MessageInfo].python_registers:
                         add_symbol(sym)
         direct_syms = []
-        for s in _to_list(target[ProtoInfo].direct_sources):
-            if _skip_phaser_generation(s):
+        for s in _to_list(info.direct_sources):
+            base = _message_output_base(s)
+            if _skip_phaser_generation(base):
                 continue
-            direct_syms.append(_python_register_symbol(_proto_output_base(s)))
+            direct_syms.append(_python_register_symbol(base))
         for base in source_bases:
             sym = _python_register_symbol(base)
             if sym not in direct_syms:
@@ -240,8 +301,7 @@ phaser_aspect = aspect(
     implementation = _phaser_aspect_impl,
 )
 
-# The phaser rule runs the Phaser plugin from the protoc compiler.
-# The deps for the rule are proto_libraries that contain the protobuf files.
+# Run the Phaser driver once for the combined schema graph.
 def _phaser_impl(ctx):
     frontend = ctx.attr.frontend
     if frontend not in ("protobuf", "ros", "c"):
@@ -250,91 +310,52 @@ def _phaser_impl(ctx):
         fail("phaser_library rust=True requires frontend = \"c\"")
     arrow = ctx.attr.arrow or ctx.attr.avro or ctx.attr.parquet
 
-    outputs = []
-
     direct_sources = []
     transitive_sources = []
+    output_names = {}
+    symlink_headers = {}
+    python_registers = {}
+
+    # Merge before declaring outputs. A shared import can also be a direct
+    # dependency, in which case it still needs its short header alias.
+    for dep in ctx.attr.deps:
+        info = dep[MessageInfo]
+        direct_sources += info.direct_sources
+        transitive_sources.append(info.transitive_sources)
+        symlink_headers.update(info.symlink_headers)
+        for out in info.cpp_outputs:
+            output_names[out] = None
+        for sym in info.python_registers:
+            python_registers[sym] = None
+
+    outputs = []
     cpp_outputs = []
     rust_files = []
-    seen_extra = {}
-    python_registers = []
-    seen_registers = {}
-    package_name = ctx.attr.package_name
-    for dep in ctx.attr.deps:
-        dep_outs = []
-        for out in dep[MessageInfo].cpp_outputs:
-            out_name = ctx.attr.target_name + "/" + out
-            out_file = ctx.actions.declare_file(out_name)
-            dep_outs.append(out_file)
+    package_prefix = ctx.label.package + "/" if ctx.label.package else ""
 
-            # If we are creating a header file in our package, we need to create a symlink to it.
-            # This is because the header file will be something like
-            # phaser/testdata/phaser/testdata/Test.phaser.h
-            # but we want to be able to do:
-            # #include "phaser/testdata/Test.phaser.h"
-            # so we create the symlink:
-            # Test.phaser.h -> phaser/testdata/phaser/testdata/Test.phaser.h
-            if (
-                ctx.attr.direct_header_symlinks and
-                out_file.extension == "h" and
-                out in dep[MessageInfo].symlink_headers
-            ):
-                package_prefix = ctx.label.package + "/"
-                symlink_name = out
-                if not ctx.label.package or symlink_name.startswith(package_prefix):
-                    # Header is in our package, remove the package name. If
-                    # the header is outside our package (like
-                    # google/protobuf/any.h), it is already in the right place.
-                    if package_prefix:
-                        symlink_name = symlink_name[len(package_prefix):]
-                    symlink = ctx.actions.declare_file(symlink_name)
-                    ctx.actions.symlink(output = symlink, target_file = out_file)
-                    dep_outs.append(symlink)
-            cpp_outputs.append(out_file)
-            if out.endswith(".phaser.h"):
-                stem = out[:-len(".phaser.h")]
-                if frontend == "c":
-                    c_rel = stem + ".phaser.c.h"
-                    if c_rel not in seen_extra:
-                        seen_extra[c_rel] = True
-                        c_file = ctx.actions.declare_file(ctx.attr.target_name + "/" + c_rel)
-                        dep_outs.append(c_file)
-                        cpp_outputs.append(c_file)
-                        if (
-                            ctx.attr.direct_header_symlinks and
-                            out in dep[MessageInfo].symlink_headers
-                        ):
-                            package_prefix = ctx.label.package + "/"
-                            symlink_name = c_rel
-                            if not ctx.label.package or symlink_name.startswith(package_prefix):
-                                if package_prefix:
-                                    symlink_name = symlink_name[len(package_prefix):]
-                                symlink = ctx.actions.declare_file(symlink_name)
-                                ctx.actions.symlink(output = symlink, target_file = c_file)
-                                dep_outs.append(symlink)
-                if ctx.attr.rust:
-                    rs_rel = stem + ".rs"
-                    if rs_rel not in seen_extra:
-                        seen_extra[rs_rel] = True
-                        rs_file = ctx.actions.declare_file(ctx.attr.target_name + "/" + rs_rel)
-                        dep_outs.append(rs_file)
-                        cpp_outputs.append(rs_file)
-                        rust_files.append(rs_file)
-                if ctx.attr.python:
-                    py_rel = stem + ".pybind.cc"
-                    if py_rel not in seen_extra:
-                        seen_extra[py_rel] = True
-                        py_file = ctx.actions.declare_file(ctx.attr.target_name + "/" + py_rel)
-                        dep_outs.append(py_file)
-                        cpp_outputs.append(py_file)
+    def declare_output(name, alias = None):
+        file = ctx.actions.declare_file(ctx.attr.target_name + "/" + name)
+        cpp_outputs.append(file)
+        outputs.append(file)
+        if ctx.attr.direct_header_symlinks and alias and alias.startswith(package_prefix):
+            symlink = ctx.actions.declare_file(alias[len(package_prefix):])
+            ctx.actions.symlink(output = symlink, target_file = file)
+            outputs.append(symlink)
+        return file
 
-        direct_sources += dep[MessageInfo].direct_sources
-        transitive_sources.append(dep[MessageInfo].transitive_sources)
-        for sym in dep[MessageInfo].python_registers:
-            if sym not in seen_registers:
-                seen_registers[sym] = True
-                python_registers.append(sym)
-        outputs += dep_outs
+    for out in output_names:
+        alias = symlink_headers.get(out)
+        declare_output(out, alias)
+        if not out.endswith(".phaser.h"):
+            continue
+        stem = out[:-len(".phaser.h")]
+        if frontend == "c":
+            c_alias = paths.replace_extension(alias, ".c.h") if alias else None
+            declare_output(stem + ".phaser.c.h", c_alias)
+        if ctx.attr.rust:
+            rust_files.append(declare_output(stem + ".rs"))
+        if ctx.attr.python:
+            declare_output(stem + ".pybind.cc")
 
     _phaser_action(
         ctx,
@@ -366,9 +387,13 @@ def _phaser_impl(ctx):
         )
         outputs.append(umbrella)
 
+    # Keep supporting C++ libraries passed via deps, without guessing which
+    # targets are schemas from a label suffix such as "_proto" or "_msg".
+    cc_infos = [dep[CcInfo] for dep in ctx.attr.deps if CcInfo in dep and not _schema_info(dep)]
     return [
         DefaultInfo(files = depset(outputs)),
         PhaserGenInfo(rust_files = rust_files),
+        cc_common.merge_cc_infos(direct_cc_infos = cc_infos),
     ]
 
 _phaser_gen = rule(
@@ -482,12 +507,11 @@ def phaser_library(
         protoc = None,
         phaser_plugin = None):
     """
-    Generate a cc_libary for protobuf files specified in deps.
+    Generate a cc_library for the schemas specified in deps.
 
     Args:
         name: name
-        deps: proto_libraries that contain the protobuf files
-        deps: dependencies
+        deps: proto_library or ros_msg_library targets to generate.
         runtime: label for phaser runtime.
         add_namespace: add given namespace to the message output
         enable_active_message: if True, generated message types get a public
@@ -570,11 +594,7 @@ def phaser_library(
         deps = [phaser],
     )
 
-    libdeps = []
-    for dep in deps:
-        if not dep.endswith("_proto"):
-            libdeps.append(dep)
-
+    libdeps = [phaser]
     if runtime != "":
         libdeps = libdeps + [runtime]
     # Generated sources register embedded FileDescriptorProtos with this

@@ -75,8 +75,9 @@ costs nothing until you actually touch a field.
 
 ## How it works
 
-`phaser-protoc` parses proto2 and proto3 files and sends a standard protobuf plugin
-request to Phaser, which emits C++ (`*.phaser.h` / `*.phaser.cc`). The driver
+`phaser-protoc` parses proto2, proto3 and [numbered ROS 1 messages](phaser/docs/phaser_user_guide.md#numbered-ros-1-messages)
+and sends a standard protobuf plugin request to Phaser, which emits C++
+(`*.phaser.h` / `*.phaser.cc`). The driver
 has no built-in generators. The plugin also works with upstream `protoc`.
 
 The key idea is the split between two representations:
@@ -609,6 +610,11 @@ pass `protoc = "@com_google_protobuf//:protoc"` or `phaser_plugin = "//path:plug
 to `phaser_library`. Generated libraries still use `libprotobuf` for Phaser Bank
 reflection. Separate `cc_proto_library` targets still use the upstream toolchain.
 
+For ROS 1 input, put `int32 foo := 4` in `my_pkg/msg/Foo.msg` and pass a
+`ros_msg_library` target to `phaser_library`. Every field in every dependency
+also needs a tag. The parser preserves ROS widths and declaration order for
+ROS serialization. See the [CLI, Bazel and CMake examples](phaser/docs/phaser_user_guide.md#numbered-ros-1-messages).
+
 ### Using Phaser without Bazel
 
 Run the driver on a POSIX host with an existing output directory:
@@ -666,7 +672,7 @@ accessor, so that presence accessor is named `_phaser_has_<name>()` instead.
 
 | Path | Description |
 | --- | --- |
-| `phaser/idl/` | Plugin-only proto2/proto3 driver, parser, linker and wire protocol. |
+| `phaser/idl/` | Plugin-only driver, proto2/proto3 and numbered ROS 1 parsers, linker and wire protocol. |
 | `phaser/compiler/` | The `protoc` plugin (`gen`, `enum_gen`, `message_gen`, and the C frontend emitter). |
 | `phaser/runtime/` | The runtime library: `Message`, fields, vectors, unions, wire-format, the Phaser Bank, the C API, and `PayloadBuffer` glue. |
 | `phaser/phaser_library.bzl` | The `phaser_library` Bazel rule and supporting aspect. |

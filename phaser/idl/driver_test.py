@@ -1,4 +1,4 @@
-"""Black-box tests. Run with python3 driver_test.py PATH_TO_PHASER_PROTOC."""
+"""Black-box tests. Set PHASER_TEST_DESCRIPTOR to descriptor.proto outside Bazel."""
 
 import os
 from pathlib import Path
@@ -6,6 +6,29 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+
+# ROS spelling -> expected protobuf field type. Include aliases that resolve
+# to the same descriptor but must retain different ROS field metadata.
+ROS_TYPES = {
+    "byte": "int32", "char": "uint32", "int8": "int32", "uint8": "uint32",
+    "int16": "int32", "uint16": "uint32", "int32": "int32", "uint32": "uint32",
+    "int64": "int64", "uint64": "uint64", "bool": "bool", "string": "string",
+    "float32": "float", "float64": "double",
+    "time": "google.protobuf.Timestamp", "duration": "google.protobuf.Duration",
+    "Point": "robot.Point", "robot/Point": "robot.Point",
+    "other/Point": "other.Point", "Header": "std_msgs.Header",
+    "std_msgs/Header": "std_msgs.Header",
+}
+
+ROS_INTEGER_RANGES = {
+    "byte": (-128, 127), "char": (0, 255),
+    "int8": (-128, 127), "uint8": (0, 255),
+    "int16": (-32768, 32767), "uint16": (0, 65535),
+    "int32": (-2147483648, 2147483647), "uint32": (0, 4294967295),
+    "int64": (-9223372036854775808, 9223372036854775807),
+    "uint64": (0, 18446744073709551615),
+}
 
 
 # Minimal wire fixtures, independent of protobuf and of the driver's codecs.
@@ -154,6 +177,275 @@ class DriverTest(unittest.TestCase):
                                      error="b.proto:2:")
                 self.assertIn(path, stderr)
                 self.assertFalse((self.root / "request.0").exists())
+
+    def ros_sources(self):
+        # Use the same option schemas as the plugin, without generated bindings.
+        descriptor = Path(os.environ["PHASER_TEST_DESCRIPTOR"]).resolve()
+        for name, source in [
+            ("phaser/options.proto", Path(__file__).absolute().parents[1] / "options.proto"),
+            ("google/protobuf/descriptor.proto", descriptor),
+        ]:
+            target = self.root / name
+            target.parent.mkdir(parents=True)
+            target.symlink_to(source)
+        msg = self.root / "robot/msg"
+        msg.mkdir(parents=True)
+        return msg
+
+    def test_ros_scalars_fixed_arrays_and_vectors_match_protobuf(self):
+        msg = self.ros_sources()
+        # Only the type names matter for linking here. The generated C++
+        # tests separately exercise the full well-known schemas.
+        imports = {
+            "google/protobuf/timestamp.proto":
+                'syntax="proto3"; package google.protobuf; message Timestamp {}',
+            "google/protobuf/duration.proto":
+                'syntax="proto3"; package google.protobuf; message Duration {}',
+            "robot/msg/Point.msg": "float32 x := 1",
+            "other/msg/Point.msg": "int16 y := 2",
+            "std_msgs/msg/Header.msg": "uint32 seq := 1\ntime stamp := 2\nstring frame_id := 3",
+        }
+        for path, source in imports.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(source)
+
+        shapes = [
+            ("", "", ""),
+            ("[1]", "repeated ", "(phaser.array_size) = 1, "),
+            ("[257]", "repeated ", "(phaser.array_size) = 257, "),
+            ("[]", "repeated ", ""),
+        ]
+        ros, proto, definition = [], [], []
+        for original, mapped in ROS_TYPES.items():
+            for suffix, label, extent in shapes:
+                # Declaration order must not follow tags.
+                tag = len(ROS_TYPES) * len(shapes) - len(ros)
+                name = f"field_{tag}"
+                definition.append(f"{original}{suffix} {name}")
+                ros.append(f"{definition[-1]} := {tag}")
+                proto.append(f'{label}{mapped} {name} = {tag} '
+                             f'[{extent}(phaser.ros_field).type = "{original}"];')
+        (msg / "Matrix.msg").write_text("\n".join(ros))
+        dependencies = [*imports, "phaser/options.proto"]
+        (self.root / "expected.proto").write_text(
+            'syntax="proto3";\n' + "".join(f'import "{p}";\n' for p in dependencies)
+            + "message Expected {\n" + "\n".join(proto) + "\n}")
+        self.invoke("robot/msg/Matrix.msg", "expected.proto", "--stub_out=output")
+        request = (self.root / "request.0").read_bytes()
+        actual, expected = fields(request, 17)
+        # None of the ROS options are source-only: the plugin must see them
+        # in proto_file as well as in source_file_descriptors.
+        self.assertIn(actual, fields(request, 15))
+        self.assertEqual(fields(actual, 12), [b"proto3"])
+        self.assertCountEqual(fields(actual, 3), [p.encode() for p in dependencies])
+        message = fields(actual, 4)[0]
+        actual_fields = fields(message, 2)
+        expected_fields = fields(fields(expected, 4)[0], 2)
+        self.assertEqual(len(actual_fields), len(ros))
+        self.assertEqual(len(expected_fields), len(ros))
+        for declaration, got, want in zip(ros, actual_fields, expected_fields):
+            with self.subTest(declaration=declaration):
+                self.assertEqual(got, want)
+        metadata = fields(fields(message, 7)[0], 50001)[0]
+        self.assertEqual(fields(metadata, 3), [("\n".join(definition) + "\n").encode()])
+
+    def test_ros_constants_preserve_literal_spelling_without_creating_fields(self):
+        msg = self.ros_sources()
+        constants = []
+        for kind, (low, high) in ROS_INTEGER_RANGES.items():
+            constants.extend([f"{kind} MIN_{kind.upper()}={low}",
+                              f"{kind} MAX_{kind.upper()}={high}"])
+        constants.extend([
+            "byte SIGNED_HEX=-0x80", "char HEX=0Xff", "int32 POSITIVE=+17",
+            "uint64 MASK=0xffffffffffffffff", "float32 GAIN=-.25",
+            "float64 LIMIT=+1.25e-123", "float32 INVALID=nan", "float64 INF=-inf",
+            "string EMPTY=", "string TEXT=val := 8 # part of the string = yes",
+        ])
+        constants.extend(f"bool FLAG_{i}={value}" for i, value in
+                         enumerate(["true", "false", "True", "False", "0", "1"]))
+        (msg / "Constants.msg").write_text("\n".join(constants))
+        self.invoke("robot/msg/Constants.msg", "--stub_out=output")
+        file = fields((self.root / "request.0").read_bytes(), 15)[-1]
+        message = fields(file, 4)[0]
+        self.assertEqual(fields(message, 2), [])
+        metadata = fields(fields(message, 7)[0], 50001)[0]
+        self.assertEqual(fields(metadata, 2), [line.encode() for line in constants])
+        self.assertEqual(fields(metadata, 3), [("\n".join(constants) + "\n").encode()])
+
+    def test_ros_interleaved_constants_and_tag_boundaries(self):
+        msg = self.ros_sources()
+        (msg / "Limits.msg").write_text(
+            "uint8[] raw:=536870911\nint32 MAX = 1 # no tag consumed\n"
+            "string[2] pair := 18999\nstring SEP==\nbool enabled := 20000\n"
+            "int32 count := 1")
+        self.invoke("robot/msg/Limits.msg", "--stub_out=output")
+        file = fields((self.root / "request.0").read_bytes(), 15)[-1]
+        message = fields(file, 4)[0]
+        self.assertEqual([fields(f, 3)[0] for f in fields(message, 2)],
+                         [536870911, 18999, 20000, 1])
+        metadata = fields(fields(message, 7)[0], 50001)[0]
+        self.assertEqual(fields(metadata, 2), [b"int32 MAX=1", b"string SEP=="])
+        self.assertEqual(fields(metadata, 3), [
+            b"uint8[] raw\nint32 MAX = 1 # no tag consumed\nstring[2] pair\n"
+            b"string SEP==\nbool enabled\nint32 count\n"])
+
+    def test_ros_comments_constants_and_source_locations(self):
+        msg = self.ros_sources()
+        (msg / "State.msg").write_bytes(
+            b"int8 MIN = -128\r\nstring LABEL=left # right\r\n\r\n"
+            b"# current value\r\n\tint8 value:=4 # sample\r\nuint8 MAX=255")
+        self.invoke("robot/msg/State.msg", "--stub_out=output")
+        file = fields((self.root / "request.0").read_bytes(), 15)[-1]
+        message = fields(file, 4)[0]
+        self.assertEqual(fields(message, 1), [b"State"])
+        self.assertEqual(len(fields(message, 2)), 1)
+        metadata = fields(fields(message, 7)[0], 50001)[0]
+        self.assertEqual(fields(metadata, 1), [b"robot/State"])
+        self.assertEqual(fields(metadata, 2), [
+            b"int8 MIN=-128", b"string LABEL=left # right", b"uint8 MAX=255"])
+        self.assertEqual(fields(metadata, 3), [
+            b"int8 MIN = -128\nstring LABEL=left # right\n\n"
+            b"# current value\n\tint8 value # sample\nuint8 MAX=255\n"])
+        locations = {fields(loc, 1)[0]: loc for loc in fields(fields(file, 9)[0], 1)
+                     if fields(loc, 1)}
+        field_loc = locations[b"\x04\x00\x02\x00"]
+        self.assertEqual(fields(field_loc, 2), [bytes([4, 8, 21])])
+        self.assertEqual(fields(field_loc, 3), [b" current value\n"])
+        self.assertEqual(fields(field_loc, 4), [b" sample\n"])
+
+    def test_ros_package_paths_and_mixed_imports(self):
+        msg = self.ros_sources()
+        (msg / "Empty.msg").write_text("")
+        (msg / "Pair.msg").write_text("Empty a := 2\nEmpty[] b := 1")
+        for root, package in [("robot", b"robot"), ("alias=robot", b"alias")]:
+            with self.subTest(root=root):
+                self.invoke("-I" + root, "-I.", "robot/msg/Pair.msg",
+                            "robot/msg/Empty.msg", "--stub_out=output")
+                request = (self.root / "request.0").read_bytes()
+                pair, empty = [package + b"/msg/" + n for n in (b"Pair.msg", b"Empty.msg")]
+                self.assertEqual(fields(request, 1), [pair, empty])
+                files = fields(request, 15)
+                self.assertEqual([fields(f, 1)[0] for f in files[-2:]], [empty, pair])
+                self.assertEqual(fields(files[-1], 2), [package])
+                self.assertEqual(fields(files[-1], 3).count(empty), 1)
+                for member in fields(fields(files[-1], 4)[0], 2):
+                    self.assertEqual(fields(member, 6), [b"." + package + b".Empty"])
+        (self.root / "a.proto").write_text(
+            'syntax="proto3"; import "robot/msg/Pair.msg"; message A { robot.Pair p=1; }')
+        self.invoke("a.proto", "--stub_out=output")
+        request = (self.root / "request.0").read_bytes()
+        self.assertEqual(fields(request, 1), [b"a.proto"])
+        self.assertEqual(fields(fields(request, 15)[-2], 1), [b"robot/msg/Pair.msg"])
+
+    def reject_ros(self, source, reason):
+        with self.subTest(source=source):
+            (self.root / "robot/msg/Bad.msg").write_text("# comment\n" + source)
+            stderr = self.invoke("a.proto", "robot/msg/Bad.msg",
+                                 "--stub_out=output", error=reason)
+            self.assertRegex(stderr, r"robot/msg/Bad\.msg:[23]:[1-9][0-9]*:")
+            self.assertFalse((self.root / "request.0").exists())
+
+    def test_ros_constant_bounds_and_malformed_literals(self):
+        self.ros_sources()
+        for kind, (low, high) in ROS_INTEGER_RANGES.items():
+            for value in (low - 1, high + 1):
+                self.reject_ros(f"{kind} BAD={value}", "invalid ROS constant")
+        for kind, values in {
+            "int8": ["-0x81", "+0x80", "1.0", "1e2", "-", "--1"],
+            "uint64": ["0x", "0x10000000000000000", "12u", "12 34"],
+            "bool": ["", "2", "-1", "yes", "true false"],
+            "float32": ["", "1e", "1.2.3", "12f"],
+            "float64": [".", "1e+", "inf!", "nanx"],
+        }.items():
+            for value in values:
+                self.reject_ros(f"{kind} BAD={value}", "invalid ROS constant")
+
+    def test_ros_rejects_collection_and_message_constants(self):
+        self.ros_sources()
+        for kind, mapped in ROS_TYPES.items():
+            # Supply valid scalar literals so rejection cannot be attributed
+            # to a bad value instead of the array or message type.
+            for suffix in ("[]", "[2]"):
+                self.reject_ros(f"{kind}{suffix} BAD=1", "invalid ROS constant")
+            if "." in mapped:
+                self.reject_ros(f"{kind} BAD=1", "invalid ROS constant")
+
+    def test_ros_malformed_arrays_and_vectors(self):
+        self.ros_sources()
+        for suffix in ("[", "[3", "[2]x", "[]]", "[+1]", "[-2]", "[1.5]",
+                       "[0x2]", "[N]", "[2147483648]", "[][]", "[][2]",
+                       "[2][]", "[2][3]", "[1,2]", "[<=5]"):
+            self.reject_ros(f"int16{suffix} values := 1", "invalid ROS array")
+        for kind in ROS_TYPES:
+            self.reject_ros(f"{kind}[0] values := 1", "array extent must be positive")
+        for source, reason in [
+            ("[] values := 1", "invalid ROS type"),
+            ("int8] values := 1", "invalid ROS type"),
+            ("uint8 values[] := 1", "invalid ROS field name"),
+            ("float64 [2] values := 1", "invalid ROS field name"),
+            ("bool[] flags", "expected ':='"),
+            ("string[1] names = 1", "use ':='"),
+            ("time[] stamps := 1.5", "decimal field number"),
+            ("uint8[] bytes := 19999", "invalid field number"),
+            ("int32 x := 1\nbool[1] flags := 1", "duplicate number"),
+            ("uint16[2] v := 3\nuint16[] v := 4", "duplicate ROS name"),
+            ("string KEY=value\nbyte[] KEY := 1", "duplicate ROS name"),
+            ("bool[2] FLAGS := 2\nbool FLAGS=true", "duplicate ROS name"),
+            ("int8 SAME=1\nuint8 SAME=2", "duplicate ROS name"),
+            ("string[] foo_bar := 1\nbool[2] fooBar := 2", "duplicate JSON field name"),
+        ]:
+            self.reject_ros(source, reason)
+
+    def test_ros_collection_dependencies_must_be_valid_and_numbered(self):
+        msg = self.ros_sources()
+        (msg / "Unnumbered.msg").write_text("# nested\nint32 x\n")
+        (msg / "Loop.msg").write_text("Bad[] again := 2")
+        for suffix in ("[]", "[2]"):
+            for kind, reason in [
+                ("Unnumbered", "robot/msg/Unnumbered.msg:2:7: expected ':='"),
+                ("Loop", "recursive import"),
+                ("other/Missing", "other/msg/Missing.msg"),
+                ("Header", "std_msgs/msg/Header.msg"),
+                ("time", "google/protobuf/timestamp.proto"),
+                ("duration", "google/protobuf/duration.proto"),
+                ("pkg//Type", "invalid ROS type"),
+                ("/Point", "invalid ROS type"),
+                ("robot/", "invalid ROS type"),
+            ]:
+                self.reject_ros(f"{kind}{suffix} items := 1", reason)
+
+    def test_invalid_ros_never_runs_plugin(self):
+        msg = self.ros_sources()
+        (msg / "Unnumbered.msg").write_text("int32 x\n")
+        (msg / "Loop.msg").write_text("Bad again := 2")
+        for source, reason in [
+            ("int32 foo", "expected ':='"),
+            ("int32 foo = 4", "use ':='"),
+            ("int32 foo : = 4", "expected ':='"),
+            ("int32 foo :=", "decimal field number"),
+            ("int32 foo := -1", "decimal field number"),
+            ("int32 foo := 1;", "decimal field number"),
+            ("int32 foo := +1", "decimal field number"),
+            ("int32 foo := 0x10", "decimal field number"),
+            ("int32 foo := 1 := 2", "decimal field number"),
+            ("int32 foo := 99999999999999999999", "decimal field number"),
+            ("int32 foo := # missing", "decimal field number"),
+            ("int32 foo := 1\x00", "NUL in message"),
+            ("int32 foo := 0", "invalid field number"),
+            ("int32 foo := 19000", "invalid field number"),
+            ("int32 foo := 536870912", "invalid field number"),
+            ("int32 foo := 1\nchar bar := 1", "duplicate number"),
+            ("int32 foo := 1\nstring foo := 2", "duplicate ROS name"),
+            ("byte 2bad := 1", "invalid ROS field name"),
+            ("bad/pkg/Type v := 1", "invalid ROS type"),
+            ("Missing child := 1", "robot/msg/Missing.msg"),
+            ("Unnumbered child := 1", "Unnumbered.msg:1:"),
+            ("Loop child := 1", "recursive import"),
+        ]:
+            self.reject_ros(source, reason)
+        (self.root / "Loose.msg").write_text("int8 x := 1")
+        self.invoke("Loose.msg", "--stub_out=output", error="package/msg/")
+        self.assertFalse((self.root / "request.0").exists())
 
     def test_invalid_second_target_aborts_before_running_any_plugin(self):
         # Even the valid first target must not reach a plugin if a later

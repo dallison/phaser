@@ -88,7 +88,7 @@ class Imports {
 
   // Keep the spelling of Bazel's symlinked inputs under _virtual_imports.
   // Resolving symlinks before stripping the root would change descriptor names.
-  std::string Input(const std::string& input) const {
+  std::string Input(const std::string& input) {
     if (fs::exists(input)) {
       const auto disk = fs::absolute(input).lexically_normal();
       for (const auto& root : roots_) {
@@ -100,14 +100,13 @@ class Imports {
           throw Error(input + ": shadowed by " + resolved.string() +
                       "; check --proto_path order");
         }
-        return name;
+        return RegisterInput(name, resolved);
       }
       throw Error(input + ": not within any --proto_path");
     }
     // A command-line argument may itself be an import name.
     auto name = fs::path(input).lexically_normal().string();
-    Resolve(name);
-    return name;
+    return RegisterInput(name, Resolve(name));
   }
 
   fs::path Resolve(const std::string& name) const {
@@ -117,15 +116,48 @@ class Imports {
       auto path = root.dir / name.substr(root.prefix.size());
       if (fs::is_regular_file(path)) return path;
     }
+    // A package can itself be an include directory (e.g. -I. in my_pkg).
+    // Only expose its msg/ subtree under the inferred package prefix.
+    if (fs::path(name).extension() == ".msg") {
+      auto it = packages_.find(fs::path(name).parent_path().string());
+      if (it != packages_.end()) {
+        auto path = it->second / fs::path(name).filename();
+        if (fs::is_regular_file(path)) return path;
+      }
+    }
     throw Error(name + ": file not found in --proto_path");
   }
 
  private:
+  std::string RegisterInput(const std::string& name, const fs::path& disk) {
+    const fs::path path(name);
+    if (path.extension() != ".msg") return name;
+    const auto msg = path.parent_path();
+    if (msg.filename() != "msg") {
+      throw Error(name + ": expected package/msg/Message.msg");
+    }
+    // A virtual prefix (-Imy_pkg=dir) takes precedence over the disk name.
+    auto package = msg.parent_path().filename();
+    if (package.empty()) package = disk.parent_path().parent_path().filename();
+    const auto prefix = (package / "msg").string();
+    auto [it, inserted] = packages_.emplace(prefix, disk.parent_path());
+    if (!inserted && !fs::equivalent(it->second, disk.parent_path())) {
+      throw Error(name + ": conflicting ROS package roots for " +
+                  package.string());
+    }
+    const auto canonical = prefix + "/" + path.filename().string();
+    if (!fs::equivalent(Resolve(canonical), disk)) {
+      throw Error(name + ": shadowed ROS input " + canonical);
+    }
+    return canonical;
+  }
+
   struct Root {
     std::string prefix;
     fs::path dir;
   };
   std::vector<Root> roots_;
+  std::map<std::string, fs::path> packages_;
 };
 
 struct Output {
@@ -172,7 +204,8 @@ bool ParseArguments(const std::vector<std::string>& args, Options& options) {
   for (size_t i = 0; i < args.size(); ++i) {
     const auto& arg = args[i];
     if (arg == "--help" || arg == "-h") {
-      std::cout << R"(Usage: phaser-protoc [OPTIONS] PROTO_FILES
+      std::cout << R"(Usage: phaser-protoc [OPTIONS] FILES
+  FILES                        .proto or package/msg/Name.msg (type name := tag)
   -IPATH, --proto_path=PATH    Search [VIRTUAL=]DIRECTORY for imports
   --plugin=[NAME=]PATH         Specify a plugin executable
   --NAME_out=[OPTIONS:]DIR     Run protoc-gen-NAME (from PATH by default)

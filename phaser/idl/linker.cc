@@ -187,9 +187,9 @@ class Linker {
       if (!slot->ready) throw std::runtime_error("recursive import: " + name);
       return *slot;
     }
-    slot = std::make_unique<File>(name, reader_(name));
+    slot = std::make_unique<File>(name);
     auto& file = *slot;
-    Parse(file);
+    Parse(file, reader_(name));
     std::string package = "." + file.package;
     while (package.size() > 1) {
       packages_.insert(package);

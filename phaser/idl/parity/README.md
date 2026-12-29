@@ -3,12 +3,14 @@
 Run the parser, diagnostic, and driver tests plus the generated C++ tests:
 
 ```sh
-bazel test //phaser/idl:all
-bazel test //phaser/idl:all --//phaser:descriptor_backend=google
+bazel test //phaser/idl/...
+bazel test //phaser/idl/... --//phaser:descriptor_backend=google
 ```
 
 `generated_test` builds Phaser code for a proto3 `Batch` importing a proto2
 `Reading`. It checks wire bytes, field presence, and embedded descriptors.
+`testdata:ros_generated_test` builds numbered ROS 1 messages with both C++
+APIs and checks ROS metadata and exact wire bytes in both directions.
 
 ## Opt-in compiler parity checks
 

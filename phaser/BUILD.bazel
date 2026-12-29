@@ -68,7 +68,10 @@ cc_proto_library(
     deps = [":options_proto"],
 )
 
-exports_files(["valgrind.supp"])
+exports_files([
+    "options.proto",
+    "valgrind.supp",
+])
 
 cc_library(
     name = "generator_features",

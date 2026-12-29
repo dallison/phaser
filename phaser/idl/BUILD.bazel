@@ -21,6 +21,7 @@ cc_library(
         "model.h",
         "options.cc",
         "parser.cc",
+        "ros_parser.cc",
     ],
     hdrs = ["parser.h"],
     copts = PHASER_COPTS,
@@ -57,8 +58,11 @@ py_test(
     args = ["$(rootpath :phaser-protoc)"],
     data = [
         ":phaser-protoc",
+        "//phaser:options.proto",
         "//phaser:valgrind.supp",
+        "@com_google_protobuf//:descriptor_proto_srcs",
     ],
+    env = {"PHASER_TEST_DESCRIPTOR": "$(rootpath @com_google_protobuf//:descriptor_proto_srcs)"},
     tags = ["no-asan"],
 )
 

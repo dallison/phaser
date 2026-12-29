@@ -6,7 +6,6 @@
 #include "phaser/idl/model.h"
 
 namespace phaser::idl {
-namespace {
 
 int Scalar(const std::string& type) {
   static const std::map<std::string, int> types = {
@@ -17,6 +16,8 @@ int Scalar(const std::string& type) {
   auto it = types.find(type);
   return it == types.end() ? 0 : it->second;
 }
+
+namespace {
 
 std::string EntryName(const std::string& field) {
   std::string result;
@@ -527,6 +528,15 @@ class Parser {
 
 }  // namespace
 
-void Parse(File& file) { Parser(file).Run(); }
+void Parse(File& file, std::string_view text) {
+  if (file.name.size() >= 4 &&
+      file.name.compare(file.name.size() - 4, 4, ".msg") == 0) {
+    ParseRos(file, text);
+    return;
+  }
+  file.tokens = Lex(file.name, text);
+  file.root.start = &file.tokens.front();
+  Parser(file).Run();
+}
 
 }  // namespace phaser::idl

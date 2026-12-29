@@ -1,5 +1,6 @@
 load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
-load("//phaser:phaser_library.bzl", "phaser_library")
+load("@rules_cc//cc:defs.bzl", "cc_test")
+load("//phaser:phaser_library.bzl", "phaser_library", "ros_msg_library")
 
 package(default_visibility = ["//phaser/idl:__pkg__"])
 
@@ -19,4 +20,60 @@ phaser_library(
     name = "batch_phaser",
     add_namespace = "generated",
     deps = [":batch_proto"],
+)
+
+ros_msg_library(
+    name = "header_msg",
+    srcs = ["std_msgs/msg/Header.msg"],
+    deps = ["@com_google_protobuf//:timestamp_proto"],
+)
+
+ros_msg_library(
+    name = "status_msg",
+    srcs = ["other_msgs/msg/Status.msg"],
+)
+
+ros_msg_library(
+    name = "packet_msg",
+    srcs = [
+        "robot/msg/Collections.msg",
+        "robot/msg/Packet.msg",
+        "robot/msg/Reading.msg",
+    ],
+    deps = [
+        ":header_msg",
+        ":status_msg",
+        "@com_google_protobuf//:duration_proto",
+        "@com_google_protobuf//:timestamp_proto",
+    ],
+)
+
+phaser_library(
+    name = "packet_phaser",
+    add_namespace = "generated",
+    frontend = "protobuf",
+    deps = [":packet_msg"],
+)
+
+phaser_library(
+    name = "packet_ros",
+    add_namespace = "ros_api",
+    cc_deps = ["//phaser/testdata:ros1_shim"],
+    direct_header_symlinks = False,
+    frontend = "ros",
+    deps = [":packet_msg"],
+)
+
+cc_test(
+    name = "ros_generated_test",
+    srcs = ["ros_generated_test.cc"],
+    data = ["//phaser:valgrind.supp"],
+    deps = [
+        ":packet_phaser",
+        ":packet_ros",
+        "//phaser/runtime:phaser_runtime",
+        "//phaser/runtime:wireformat",
+        "@com_google_absl//absl/types:span",
+        "@com_google_googletest//:gtest_main",
+    ],
 )

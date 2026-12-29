@@ -1,7 +1,7 @@
 # CMakeLists.txt for the phaser project
 #
 # Builds the phaser runtime library, phaser-protoc and protoc-gen-phaser, and
-# provides phaser_add_library() to generate a C++ library from .proto files.
+# provides phaser_add_library() for .proto and numbered ROS .msg files.
 #
 # A parent project that already provides Abseil (absl::*), cpp_toolbelt
 # (toolbelt) and protobuf (protobuf::libprotobuf) targets is
@@ -111,6 +111,7 @@ if(PHASER_BUILD_COMPILER)
         phaser/idl/linker.cc
         phaser/idl/options.cc
         phaser/idl/parser.cc
+        phaser/idl/ros_parser.cc
     )
     target_link_libraries(phaser-protoc PRIVATE phaser_idl_wire)
 
@@ -160,8 +161,8 @@ endif()
 #     [COMPILE_OPTIONS <option>...])
 #
 # Generates phaser C++ code for PROTOS and builds it into the static library
-# <name>.  Proto files are named by their import path and found in
-# IMPORT_DIRS.  IMPORTS lists the imported .proto files that need phaser code
+# <name>.  .proto and numbered .msg files are named by import path and found in
+# IMPORT_DIRS.  IMPORTS lists the imported files that need phaser code
 # too, such as google/protobuf/any.proto.  descriptor.proto and
 # phaser/options.proto need none.
 #
@@ -226,6 +227,26 @@ function(phaser_add_library name)
         set(gen_include "${name}")
     endif()
 
+    set(inputs)
+    if("${ARG_PROTOS};${ARG_IMPORTS}" MATCHES "\\.msg(;|$)")
+        # Numbered messages implicitly import Phaser's ROS options. Prefer
+        # explicitly supplied roots, then the checked-out schema sources.
+        get_target_property(phaser_dir phaser_runtime SOURCE_DIR)
+        phaser_require_protobuf()
+        get_target_property(protobuf_dir protobuf::libprotobuf SOURCE_DIR)
+        list(APPEND ARG_IMPORT_DIRS "${phaser_dir}")
+        if(EXISTS "${protobuf_dir}/src/google/protobuf/descriptor.proto")
+            list(APPEND ARG_IMPORT_DIRS "${protobuf_dir}/src")
+        endif()
+        foreach(schema phaser/options.proto google/protobuf/descriptor.proto)
+            foreach(dir IN LISTS ARG_IMPORT_DIRS)
+                if(EXISTS "${dir}/${schema}")
+                    list(APPEND inputs "${dir}/${schema}")
+                    break()
+                endif()
+            endforeach()
+        endforeach()
+    endif()
     set(proto_paths)
     foreach(dir ${ARG_IMPORT_DIRS})
         list(APPEND proto_paths "--proto_path=${dir}")
@@ -236,7 +257,6 @@ function(phaser_add_library name)
         set(options "add_namespace=${ARG_ADD_NAMESPACE},${options}")
     endif()
 
-    set(inputs)
     set(outputs)
     set(short_headers)
     foreach(proto ${ARG_PROTOS} ${ARG_IMPORTS})
@@ -252,10 +272,20 @@ function(phaser_add_library name)
         endif()
         list(APPEND inputs "${found}")
 
-        string(REGEX REPLACE "\\.proto$" "" base "${proto}")
+        string(REGEX REPLACE "\\.(proto|msg)$" "" base "${proto}")
+        set(short_base "${base}")
+        if(proto MATCHES "\\.msg$")
+            # phaser-protoc canonicalizes both msg/Foo.msg and paths below
+            # a workspace to the single descriptor name pkg/msg/Foo.msg.
+            get_filename_component(msg_dir "${found}" DIRECTORY)
+            get_filename_component(pkg_dir "${msg_dir}" DIRECTORY)
+            get_filename_component(pkg "${pkg_dir}" NAME)
+            get_filename_component(stem "${base}" NAME)
+            set(base "${pkg}/msg/${stem}")
+        endif()
         list(APPEND outputs "${gen_dir}/${base}.phaser.cc" "${gen_dir}/${base}.phaser.h")
         if(proto IN_LIST ARG_PROTOS)
-            set(short_header "${out_dir}/${base}.phaser.h")
+            set(short_header "${out_dir}/${short_base}.phaser.h")
             file(GENERATE OUTPUT "${short_header}"
                 CONTENT "#pragma once\n#include \"${gen_include}/${base}.phaser.h\"\n")
             list(APPEND short_headers "${short_header}")

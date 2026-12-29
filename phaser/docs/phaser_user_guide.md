@@ -184,7 +184,8 @@ You need to specify:
 6. IPATH: import path (use one -I for each)
 
 `phaser-protoc --help` lists the plugin driver options. The driver reads
-proto2 and proto3, including imported schema sources. It does not bundle the
+proto2, proto3 and [numbered ROS 1 messages](#numbered-ros-1-messages),
+including imported schema sources. It does not bundle the
 Google well-known schemas: supply their import root when needed. For example,
 `phaser/options.proto` imports `google/protobuf/descriptor.proto`.
 `--proto_path=PREFIX=DIR` maps a virtual import prefix to a directory.
@@ -227,15 +228,107 @@ To allow you to omit the longer path when including the header file.  For exampl
 
 Just like you would in regular protobuf.
 
-The actual command used by Bazel to build the Phaser files is:
+## Numbered ROS 1 messages
+
+`phaser-protoc` recognizes ROS 1 `.msg` files by extension. For example,
+`robot/msg/Reading.msg` defines the protobuf message `robot.Reading` and
+the C++ type `robot::Reading`:
 
 ```
-(cd /private/var/tmp/_bazel_dallison/c60267365ec0ecff0968b479358562f7/execroot/__main__ && \
-  exec env - \
-  bazel-out/darwin_arm64-opt-exec-2B5CBBC6/bin/external/com_google_protobuf/protoc '--plugin=protoc-gen-phaser=bazel-out/darwin_arm64-opt-exec-2B5CBBC6/bin/phaser/compiler/phaser' '--phaser_out=add_namespace=phaser,package_name=phaser/testdata,target_name=test_message_phaser:bazel-out/darwin_arm64-dbg/bin' phaser/testdata/TestMessage.proto bazel-out/darwin_arm64-dbg/bin/external/com_google_protobuf/_virtual_imports/any_proto/google/protobuf/any.proto -Ibazel-out/darwin_arm64-dbg/bin/external/com_google_protobuf/_virtual_imports/any_proto -I.)
+uint8 OK=1
+int8 delta := 4        # signed byte on the ROS wire
+uint16[3] samples := 2
+string label := 1
+float32[] values := 5
 ```
 
-I haven't done this with `cmake` or any other build system but I guess it will be reasonably easy.
+Every field, including fields in imported messages, needs a unique decimal
+protobuf tag after `:=`. Use tags 1 through 536870911 except 19000–19999.
+Keep tags stable when editing a schema. ROS serialization still follows
+declaration order, **not** tag order. Uppercase constants use ordinary `=`
+and do not consume tags. Comments and constants are retained in the ROS
+definition; the `:=` annotations are excluded from the definition and MD5.
+
+The parser produces proto3 descriptors. `byte`, `int8`, and `int16` use
+`int32`; `char`, `uint8`, and `uint16` use `uint32`. `float32` and `float64`
+become `float` and `double`. Bool, string, and 32- and 64-bit integers map
+directly. `[]` and `[N]` both become repeated fields. The original type is
+recorded in `phaser.ros_field.type` and a positive fixed extent in
+`phaser.array_size`, so ROS wire conversion uses the original widths and
+omits the count for fixed arrays.
+
+`Reading` refers to a sibling in the same `msg/` directory. `other_pkg/Foo`
+refers to `other_pkg/msg/Foo.msg`. `Header` means `std_msgs/Header`, which
+also needs a numbered `.msg` with `uint32 seq`, `time stamp`, and
+`string frame_id`. When generating the ROS public-field API for Header,
+use `add_namespace` to avoid colliding with `::std_msgs::Header`; repeated
+Header fields are not supported by that API. `time` and `duration` are
+built-ins backed by `google/protobuf/timestamp.proto` and
+`google/protobuf/duration.proto`.
+
+### Command line
+
+Run from the parent of `robot/`. Set `PHASER_ROOT` to the Phaser checkout
+and `PROTOBUF_INCLUDE_DIR` to the directory containing `google/protobuf/descriptor.proto`.
+These supply the implicit `phaser/options.proto` import and its dependency;
+no upstream compiler is required.
+
+```sh
+mkdir -p out
+phaser-protoc -I. -I"$PHASER_ROOT" -I"$PROTOBUF_INCLUDE_DIR" \
+  --plugin=protoc-gen-phaser=/path/to/protoc-gen-phaser \
+  --phaser_out=frontend=protobuf:out robot/msg/Reading.msg
+```
+
+This writes `out/robot/msg/Reading.phaser.h` and `.cc`. From inside `robot/`
+you can instead pass `msg/Reading.msg` with `-I.`. Use `-Irobot=/path/to/pkg`
+to explicitly name a package. Imported descriptors are resolved automatically;
+list each file needing generated code as an input too, including any Timestamp
+or Duration schemas. A `.proto` can import `"robot/msg/Reading.msg"` by its
+canonical name when using this driver.
+
+### Bazel and CMake
+
+In `robot/BUILD.bazel`, group message sources with `ros_msg_library` and
+pass that target to `phaser_library`. Input format and generated API are
+independent. Choose `frontend = "ros"` for public field proxies or
+`"protobuf"` for getters and setters. Both support both wire formats.
+
+```starlark
+load("@phaser//phaser:phaser_library.bzl", "phaser_library", "ros_msg_library")
+
+ros_msg_library(
+    name = "readings",
+    srcs = ["msg/Reading.msg"],
+)
+
+phaser_library(
+    name = "readings_phaser",
+    deps = [":readings"],
+    frontend = "ros",
+)
+```
+
+List imported `ros_msg_library` targets in `ros_msg_library.deps`. For
+`time` or `duration` add `@com_google_protobuf//:timestamp_proto` or
+`@com_google_protobuf//:duration_proto` respectively. The ROS API also
+needs ROS 1 headers via `cc_deps` for intrinsic types. Phaser options and
+descriptor schemas are supplied automatically.
+
+In CMake, after adding Phaser to the project, list numbered inputs in
+`PROTOS` and dependencies needing generation in `IMPORTS`:
+
+```cmake
+phaser_add_library(readings_phaser
+    PROTOS robot/msg/Reading.msg
+    IMPORT_DIRS "${CMAKE_CURRENT_SOURCE_DIR}" "${PROTOBUF_INCLUDE_DIR}"
+    FRONTEND ros)
+```
+
+CMake adds the Phaser checkout and, when available, the fetched protobuf
+source root. With an installed protobuf package, supply its schema root in
+`IMPORT_DIRS`. Use the default `phaser-protoc` driver for `.msg` inputs;
+upstream `protoc` does not understand this syntax.
 
 ## Protobuf, ROS, and C frontends
 `phaser_library` supports three generated interfaces over the same Phaser
