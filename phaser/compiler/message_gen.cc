@@ -471,18 +471,10 @@ std::string MessageGenerator::MessageName(
   if (is_ref && IsAny(desc)) {
     return "::phaser::AnyMessage";
   }
-  std::string full_name(desc->full_name());
-  // If the message is in our package, use the short name.
-  if (full_name.find(package_name_) == std::string::npos) {
-    std::string cpp_name =
-        absl::StrReplaceAll(desc->full_name(), {{".", "::"}});
-    if (added_namespace_.empty()) {
-      return cpp_name;
-    }
-    // Add the namespace between the final :: and the message name.
-    size_t pos = cpp_name.rfind("::");
-    return cpp_name.substr(0, pos) + "::" + added_namespace_ +
-           cpp_name.substr(pos);
+  // Only an exact package match makes the short name visible. Nested
+  // messages use a flattened class name inside their declaring namespace.
+  if (desc->file()->package() != package_name_) {
+    return CppMessageType(desc);
   }
   std::string name(desc->name());
   if (desc->containing_type() != nullptr) {

@@ -7,8 +7,8 @@
 
 namespace {
 
+using idltest::generated::Batch;
 using idltest::legacy::generated::Reading;
-using idltest::modern::generated::Batch;
 
 // Compare against hand-encoded bytes, not just a round trip through the
 // same generator. A wrong packing default could otherwise pass both ways.
@@ -26,6 +26,8 @@ TEST(GeneratedIdl, Proto2UnpackedByDefaultAndExplicitPackedZigzag) {
   phaser::ProtoBuffer buffer;
   ASSERT_TRUE(reading.Serialize(buffer).ok());
   EXPECT_EQ(std::string(buffer.data(), buffer.size()), wire);
+  EXPECT_EQ(reading.SerializedSize(), wire.size());
+  EXPECT_EQ(reading.SerializeAsString(), wire);
 
   Reading parsed;
   ASSERT_TRUE(parsed.ParseFromString(wire));
@@ -49,6 +51,8 @@ TEST(GeneratedIdl, Proto3PackedByDefaultAndExplicitUnpacked) {
   phaser::ProtoBuffer buffer;
   ASSERT_TRUE(batch.Serialize(buffer).ok());
   EXPECT_EQ(std::string(buffer.data(), buffer.size()), wire);
+  EXPECT_EQ(batch.SerializedSize(), wire.size());
+  EXPECT_EQ(batch.SerializeAsString(), wire);
 
   Batch parsed;
   ASSERT_TRUE(parsed.ParseFromString(wire));
@@ -56,6 +60,21 @@ TEST(GeneratedIdl, Proto3PackedByDefaultAndExplicitUnpacked) {
   EXPECT_EQ(parsed.samples(1), 4u);
   ASSERT_EQ(parsed.offsets_size(), 2u);
   EXPECT_EQ(parsed.offsets(1), 6u);
+}
+
+TEST(GeneratedIdl, UnpackedFixedAndEnumVectorsCountOnlyTheirOwnTags) {
+  Batch batch;
+  auto* calibration = batch.mutable_calibration();
+  calibration->add_coefficients(0x12345678);
+  calibration->add_quality(Reading::GOOD);
+  calibration->add_quality(Reading::UNKNOWN);
+  const std::string wire =
+      "\x0d\x78\x56\x34\x12"
+      "\x10\x01\x10\xac\x02";
+  EXPECT_EQ(calibration->SerializedSize(), wire.size());
+  EXPECT_EQ(calibration->SerializeAsString(), wire);
+  // The parent must encode the exact length of the nested message.
+  EXPECT_EQ(batch.SerializeAsString(), "\x42\x0a" + wire);
 }
 
 TEST(GeneratedIdl, OptionalPresenceSurvivesOneofSwitchAndRoundTrip) {

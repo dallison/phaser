@@ -172,9 +172,6 @@ std::string Qualified(const std::string& package, const std::string& added,
 
 std::string MessageGenerator::CppMessageType(
     const schema::Descriptor* desc) const {
-  if (desc->full_name() == "google.protobuf.Any") {
-    return "::phaser::AnyMessage";
-  }
   return Qualified(std::string(desc->file()->package()), added_namespace_,
                    FlatMessageName(desc));
 }
@@ -216,7 +213,8 @@ void MessageGenerator::EmitCField(
 
   if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
     const bool any = IsAny(field);
-    const std::string child_cpp = CppMessageType(field->message_type());
+    const std::string child_cpp =
+        any ? "::phaser::AnyMessage" : CppMessageType(field->message_type());
     const std::string child_prefix =
         any ? "phaser_AnyMessage" : CMessagePrefix(field->message_type());
     const std::string child_rust = RustMessageType(field->message_type());

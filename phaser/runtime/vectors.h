@@ -463,7 +463,7 @@ class PrimitiveVectorField : public FieldBase<Loc> {
       }
     }
 
-    return ProtoBuffer::LengthDelimitedSize(Number(), length);
+    return length;
   }
 
   absl::Status Serialize(ProtoMessageWriter buffer) const {
@@ -949,7 +949,7 @@ class EnumVectorField : public FieldBase<Loc> {
                 ProtoBuffer::VarintSize<T, false>(base[i]);
     }
 
-    return ProtoBuffer::LengthDelimitedSize(Number(), length);
+    return length;
   }
 
   absl::Status Serialize(ProtoMessageWriter buffer) const {
