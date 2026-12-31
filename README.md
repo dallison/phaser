@@ -59,7 +59,7 @@ costs nothing until you actually touch a field.
 
 ## Features
 
-1. proto3 (primary) and proto2 IDL support
+1. proto3 (primary), proto2, and numbered ROS 1 `.msg` IDL support (with field numbers via `:=`); Google's `protoc` is optional
 2. Protobuf, ROS, and C frontends, plus Python and Rust clients
 3. Native Phaser, protobuf, and ROS1 wire input/output
 4. Direct protobuf-to-ROS and ROS-to-protobuf backend conversion
@@ -75,10 +75,12 @@ costs nothing until you actually touch a field.
 
 ## How it works
 
-`phaser-protoc` parses proto2, proto3 and [numbered ROS 1 messages](phaser/docs/phaser_user_guide.md#numbered-ros-1-messages)
-and sends a standard protobuf plugin request to Phaser, which emits C++
-(`*.phaser.h` / `*.phaser.cc`). The driver
-has no built-in generators. The plugin also works with upstream `protoc`.
+Google's `protoc` is optional. By default, Phaser uses its own lightweight plugin-only
+driver, `phaser-protoc`, which parses proto2, proto3, and
+[numbered ROS 1 `.msg` files](phaser/docs/phaser_user_guide.md#numbered-ros-1-messages)
+(e.g. `int32 foo := 4`) and sends a standard protobuf plugin request to Phaser to emit
+C++ (`*.phaser.h` / `*.phaser.cc`). The driver has no built-in language generators.
+The plugin also remains compatible with upstream `protoc` for `.proto` inputs.
 
 The key idea is the split between two representations:
 
