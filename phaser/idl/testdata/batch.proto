@@ -1,0 +1,26 @@
+syntax = "proto3";
+// Import both top-level and nested messages from a child package.
+package idltest;
+
+import "phaser/idl/testdata/reading.proto";
+
+message Batch {
+  optional uint32 sequence = 1 [json_name = "seq"];
+  oneof payload {
+    legacy.Reading reading = 2;
+    string error_text = 3;
+  }
+  map<string, int32> dimensions = 4;
+  repeated uint32 samples = 5;
+  repeated uint32 offsets = 6 [packed = false];
+  Origin origin = 7;
+  legacy.Reading.Calibration calibration = 8;
+
+  message Origin {
+    string site = 1;
+  }
+}
+
+service Collector {
+  rpc Upload(stream Batch) returns (.idltest.legacy.Reading);
+}

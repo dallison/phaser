@@ -4,16 +4,18 @@
 
 #include "phaser/plugins/ros/gen/ros_wire_codegen.h"
 
-#include "phaser/compiler/message_codegen_host.h"
-#include "phaser/plugins/ros/ros_codegen_helpers.h"
+#include <algorithm>
+#include <cassert>
+#include <cstdlib>
 
-#include "phaser/options.pb.h"
+#include "phaser/compiler/message_codegen_host.h"
+#include "phaser/plugins/ros/gen/ros_codegen_helpers.h"
 
 namespace phaser {
 namespace ros_wire_codegen {
 
 void GenerateROSFieldSize(MessageCodegenHost& host, 
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& value_expression, const std::string& indent) {
   if (codegen::IsRosConstantOnlyMessageField(field)) {
     return;
@@ -24,32 +26,32 @@ void GenerateROSFieldSize(MessageCodegenHost& host,
     return;
   }
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_ENUM:
       os << indent << "_phaser_serialized_size += 4;\n";
       return;
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       os << indent << "_phaser_serialized_size += 8;\n";
       return;
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       os << indent << "_phaser_serialized_size += 1;\n";
       return;
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       os << indent << "_phaser_serialized_size += 4 + (" << value_expression
          << ").size();\n";
       return;
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       if (host.IsAny(field)) {
         // Any has no static ROS1 type. An absent Any is represented by its two
         // empty declared fields; a populated Any is rejected by the writer.
@@ -73,15 +75,15 @@ void GenerateROSFieldSize(MessageCodegenHost& host,
         os << indent << "}\n";
       }
       return;
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       abort();
   }
   abort();
 }
 
 std::optional<std::string> ROSFixedSizeMessageType(MessageCodegenHost& host, 
-    const google::protobuf::FieldDescriptor* field) {
-  if (field->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE ||
+    const schema::FieldDescriptor* field) {
+  if (field->type() != schema::FieldDescriptor::TYPE_MESSAGE ||
       host.IsAny(field)) {
     return std::nullopt;
   }
@@ -94,7 +96,7 @@ std::optional<std::string> ROSFixedSizeMessageType(MessageCodegenHost& host,
 }
 
 std::optional<std::string> ROSFixedElementSize(MessageCodegenHost& host, 
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   if (codegen::IsRosConstantOnlyMessageField(field)) {
     return "0";
   }
@@ -103,24 +105,24 @@ std::optional<std::string> ROSFixedElementSize(MessageCodegenHost& host,
     return "sizeof(" + ros_type + ")";
   }
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return "4";
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "8";
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "1";
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE: {
+    case schema::FieldDescriptor::TYPE_MESSAGE: {
       if (host.IsAny(field)) {
         return "8";
       }
@@ -133,16 +135,16 @@ std::optional<std::string> ROSFixedElementSize(MessageCodegenHost& host,
       if (!message_type.has_value()) {
         return std::nullopt;
       }
-      absl::flat_hash_set<const google::protobuf::Descriptor*> visited;
+      absl::flat_hash_set<const schema::Descriptor*> visited;
       if (type == host.message() ||
           codegen::ReachesThroughSingularFields(type, host.message(), &visited)) {
         return std::nullopt;
       }
       return *message_type + "::PhaserROSFixedSize()";
     }
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_GROUP:
       return std::nullopt;
   }
   return std::nullopt;
@@ -164,7 +166,7 @@ void GenerateROSFixedSize(MessageCodegenHost& host, std::ostream& os) {
       } else if (const int extent = host.GetArraySize(field); extent > 0) {
         // Repeated enums are written as a bulk array of 32-bit values.
         std::optional<std::string> element =
-            field->type() == google::protobuf::FieldDescriptor::TYPE_ENUM
+            field->type() == schema::FieldDescriptor::TYPE_ENUM
                 ? std::optional<std::string>("4")
                 : ROSFixedElementSize(host, field);
         if (element.has_value()) {
@@ -188,7 +190,7 @@ void GenerateROSFixedSize(MessageCodegenHost& host, std::ostream& os) {
 }
 
 void GenerateROSFieldWrite(MessageCodegenHost& host,
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& value_expression, const std::string& indent,
     bool to_cursor = false) {
   if (codegen::IsRosConstantOnlyMessageField(field)) {
@@ -211,38 +213,38 @@ void GenerateROSFieldWrite(MessageCodegenHost& host,
     return;
   }
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       write("static_cast<int32_t>(" + value_expression + ")");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       write("static_cast<int64_t>(" + value_expression + ")");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       write("static_cast<uint32_t>(" + value_expression + ")");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       write("static_cast<uint64_t>(" + value_expression + ")");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       write("static_cast<double>(" + value_expression + ")");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       write("static_cast<float>(" + value_expression + ")");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       write("static_cast<bool>(" + value_expression + ")");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       write("static_cast<int32_t>(" + value_expression + ")");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       if (to_cursor) {
         os << indent
            << "if ((_phaser_out = ::phaser::internal::WriteROSString("
@@ -255,7 +257,7 @@ void GenerateROSFieldWrite(MessageCodegenHost& host,
          << value_expression
          << "); !_phaser_status.ok()) return _phaser_status;\n";
       return;
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       // The direct writers write messages themselves.
       assert(!to_cursor);
       if (host.IsAny(field)) {
@@ -295,14 +297,14 @@ void GenerateROSFieldWrite(MessageCodegenHost& host,
               "return _phaser_status;\n";
       }
       return;
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       abort();
   }
   abort();
 }
 
 void GenerateROSFieldRead(MessageCodegenHost& host,
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& target_expression, const std::string& indent,
     bool append = false, const std::string& index_expression = "",
     int union_index = -1) {
@@ -357,39 +359,39 @@ void GenerateROSFieldRead(MessageCodegenHost& host,
   }
 
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       read_value("int32_t");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       read_value("int64_t");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       read_value("uint32_t");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       read_value("uint64_t");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       read_value("double");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       read_value("float");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       read_value("bool");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       read_value("int32_t",
                  "static_cast<" + host.EnumName(field->enum_type()) + ">");
       return;
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       os << indent << "{\n";
       os << indent
          << "  absl::StatusOr<std::string_view> _phaser_value = "
@@ -399,7 +401,7 @@ void GenerateROSFieldRead(MessageCodegenHost& host,
       set_value("*_phaser_value");
       os << indent << "}\n";
       return;
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       if (host.IsAny(field)) {
         os << indent << "{\n";
         os << indent
@@ -508,15 +510,15 @@ void GenerateROSFieldRead(MessageCodegenHost& host,
         os << indent << "}\n";
       }
       return;
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       abort();
   }
   abort();
 }
 
 std::string DirectProtobufValueType(MessageCodegenHost& host, 
-    const google::protobuf::FieldDescriptor* field) {
-  using Field = google::protobuf::FieldDescriptor;
+    const schema::FieldDescriptor* field) {
+  using Field = schema::FieldDescriptor;
   switch (field->type()) {
     case Field::TYPE_INT32:
     case Field::TYPE_SINT32:
@@ -557,7 +559,7 @@ std::string ROSFieldValueExpression(
   if (union_field == nullptr) {
     return field->member_name + ".Get()";
   }
-  if (field->field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+  if (field->field->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
     return union_field->member_name + ".template GetReference<" +
            std::to_string(union_index) + ", " + field->c_type + ">()";
   }
@@ -566,10 +568,10 @@ std::string ROSFieldValueExpression(
 }
 
 void GenerateDirectProtobufReadValue(MessageCodegenHost& host, 
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& buffer, const std::string& value,
     const std::string& indent) {
-  using Field = google::protobuf::FieldDescriptor;
+  using Field = schema::FieldDescriptor;
   const std::string type = DirectProtobufValueType(host, field);
   if (field->type() == Field::TYPE_STRING ||
       field->type() == Field::TYPE_BYTES) {
@@ -608,9 +610,9 @@ void GenerateDirectProtobufReadValue(MessageCodegenHost& host,
 }
 
 void GenerateDirectROSWriteValue(MessageCodegenHost& host, 
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& value, const std::string& indent) {
-  using Field = google::protobuf::FieldDescriptor;
+  using Field = schema::FieldDescriptor;
   if (codegen::IsRosConstantOnlyMessageField(field)) {
     os << indent << "static_cast<void>(" << value << ");\n";
     return;
@@ -674,7 +676,7 @@ void GenerateDirectROSWriteValue(MessageCodegenHost& host,
 }
 
 void GenerateDirectProtobufSingularField(MessageCodegenHost& host, 
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& indent) {
   const std::string type = DirectProtobufValueType(host, field);
   os << indent << "{\n";
@@ -704,7 +706,7 @@ void GenerateDirectProtobufSingularField(MessageCodegenHost& host,
 }
 
 void GenerateDirectProtobufField(MessageCodegenHost& host, 
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& indent) {
   if (!field->is_repeated()) {
     GenerateDirectProtobufSingularField(host, os, field, indent);
@@ -967,10 +969,10 @@ void GenerateDirectProtobufToROS(MessageCodegenHost& host, std::ostream& os) {
 }
 
 void GenerateDirectROSReadValue(MessageCodegenHost& host, 
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& reader, const std::string& value,
     const std::string& indent) {
-  using Field = google::protobuf::FieldDescriptor;
+  using Field = schema::FieldDescriptor;
   if (codegen::IsRosConstantOnlyMessageField(field)) {
     os << indent << value << " = {};\n";
     return;
@@ -998,10 +1000,10 @@ void GenerateDirectROSReadValue(MessageCodegenHost& host,
 }
 
 void GenerateDirectProtoWriteValue(MessageCodegenHost& host, 
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& value, const std::string& field_number,
     const std::string& indent, bool raw) {
-  using Field = google::protobuf::FieldDescriptor;
+  using Field = schema::FieldDescriptor;
   const std::string type = DirectProtobufValueType(host, field);
   if (field->type() == Field::TYPE_STRING ||
       field->type() == Field::TYPE_BYTES) {
@@ -1040,7 +1042,7 @@ void GenerateDirectProtoWriteValue(MessageCodegenHost& host,
 }
 
 void GenerateDirectROSFieldToProtobuf(MessageCodegenHost& host, 
-    std::ostream& os, const google::protobuf::FieldDescriptor* field,
+    std::ostream& os, const schema::FieldDescriptor* field,
     const std::string& indent) {
   const std::string type = DirectProtobufValueType(host, field);
   const int fixed_extent = host.GetArraySize(field);
@@ -1060,7 +1062,7 @@ void GenerateDirectROSFieldToProtobuf(MessageCodegenHost& host,
 
   auto emit_one = [&](const std::string& reader, const std::string& writer,
                       const std::string& emit_indent, bool raw) {
-    if (field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+    if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
       if (host.IsAny(field)) {
         os << emit_indent
            << "absl::StatusOr<std::string_view> ros_type_url = " << reader
@@ -1232,9 +1234,9 @@ void GenerateDirectROSToProtobuf(MessageCodegenHost& host, std::ostream& os) {
 }
 
 bool HasROSDirectVector(MessageCodegenHost& host, 
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   return field->is_repeated() &&
-         field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+         field->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
          !host.IsAny(field) && host.GetArraySize(field) <= 0;
 }
 
@@ -1247,7 +1249,7 @@ bool CanSerializeROSDirectly(MessageCodegenHost& host) {
       return false;
     }
     const auto* field = item->field;
-    if (field->type() == google::protobuf::FieldDescriptor::TYPE_GROUP ||
+    if (field->type() == schema::FieldDescriptor::TYPE_GROUP ||
         host.IsAny(field)) {
       return false;
     }
@@ -1263,12 +1265,12 @@ std::string ROSDirectValueExpression(MessageCodegenHost& host,
     const FieldInfo& field) {
   const auto* descriptor = field.field;
   const std::string location = "_phaser_offset + " + host.FieldOffset(field);
-  if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_STRING ||
-      descriptor->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
+  if (descriptor->type() == schema::FieldDescriptor::TYPE_STRING ||
+      descriptor->type() == schema::FieldDescriptor::TYPE_BYTES) {
     return "::phaser::internal::StringAt(_phaser_pb, " + location + ")";
   }
   const std::string type =
-      descriptor->type() == google::protobuf::FieldDescriptor::TYPE_ENUM
+      descriptor->type() == schema::FieldDescriptor::TYPE_ENUM
           ? host.EnumName(descriptor->enum_type())
           : codegen::ProtobufPrimitiveCppType(descriptor);
   return "::phaser::internal::LoadAt<" + type + ">(_phaser_pb, " + location +
@@ -1280,7 +1282,7 @@ void GenerateROSDirectFieldSize(MessageCodegenHost& host, std::ostream& os,
   const auto* descriptor = field.field;
   const std::string location = "_phaser_offset + " + host.FieldOffset(field);
   const bool is_message =
-      descriptor->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE;
+      descriptor->type() == schema::FieldDescriptor::TYPE_MESSAGE;
   if (!descriptor->is_repeated()) {
     if (!is_message) {
       GenerateROSFieldSize(host, os, descriptor, ROSDirectValueExpression(host, field),
@@ -1303,8 +1305,8 @@ void GenerateROSDirectFieldSize(MessageCodegenHost& host, std::ostream& os,
        << ">(_phaser_runtime, " << location << ");\n";
     return;
   }
-  if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_STRING ||
-      descriptor->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
+  if (descriptor->type() == schema::FieldDescriptor::TYPE_STRING ||
+      descriptor->type() == schema::FieldDescriptor::TYPE_BYTES) {
     os << "    for (::phaser::BufferOffset _phaser_entry : "
           "::phaser::internal::VectorAt<::phaser::BufferOffset>(_phaser_pb, "
        << location << ")) {\n";
@@ -1325,7 +1327,7 @@ void GenerateROSDirectFieldWrite(MessageCodegenHost& host, std::ostream& os,
   const auto* descriptor = field.field;
   const std::string location = "_phaser_offset + " + host.FieldOffset(field);
   const bool is_message =
-      descriptor->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE;
+      descriptor->type() == schema::FieldDescriptor::TYPE_MESSAGE;
   const auto write = [&](const std::string& indent, const std::string& call) {
     os << indent << "if ((_phaser_out = " << call
        << ") == nullptr) return nullptr;\n";
@@ -1356,8 +1358,8 @@ void GenerateROSDirectFieldWrite(MessageCodegenHost& host, std::ostream& os,
                     ", _phaser_out, _phaser_end)");
     return;
   }
-  if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_STRING ||
-      descriptor->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
+  if (descriptor->type() == schema::FieldDescriptor::TYPE_STRING ||
+      descriptor->type() == schema::FieldDescriptor::TYPE_BYTES) {
     os << "  for (::phaser::BufferOffset _phaser_entry : "
           "::phaser::internal::VectorAt<::phaser::BufferOffset>(_phaser_pb, "
        << location << ")) {\n";
@@ -1368,7 +1370,7 @@ void GenerateROSDirectFieldWrite(MessageCodegenHost& host, std::ostream& os,
     return;
   }
   const bool is_enum =
-      descriptor->type() == google::protobuf::FieldDescriptor::TYPE_ENUM;
+      descriptor->type() == schema::FieldDescriptor::TYPE_ENUM;
   const std::string storage_type = is_enum
                                        ? host.EnumName(descriptor->enum_type())
                                        : codegen::ProtobufPrimitiveCppType(descriptor);
@@ -1487,23 +1489,23 @@ bool CanDeserializeROSDirectly(MessageCodegenHost& host) {
       return false;
     }
     const auto* field = item->field;
-    if (field->type() == google::protobuf::FieldDescriptor::TYPE_GROUP ||
+    if (field->type() == schema::FieldDescriptor::TYPE_GROUP ||
         host.IsAny(field)) {
       return false;
     }
     if (field->is_repeated()) {
       if (host.GetArraySize(field) > 0 || codegen::IsRosConstantOnlyMessageField(field) ||
-          field->type() == google::protobuf::FieldDescriptor::TYPE_STRING ||
-          field->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
+          field->type() == schema::FieldDescriptor::TYPE_STRING ||
+          field->type() == schema::FieldDescriptor::TYPE_BYTES) {
         return false;
       }
       continue;
     }
-    if (field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+    if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
         !item->inline_message) {
       // The minimum size of a message that can hold itself would depend on
       // itself.
-      absl::flat_hash_set<const google::protobuf::Descriptor*> visited;
+      absl::flat_hash_set<const schema::Descriptor*> visited;
       if (field->message_type() == host.message() ||
           codegen::ReachesThroughSingularFields(field->message_type(), host.message(),
                                        &visited)) {
@@ -1563,16 +1565,16 @@ void GenerateROSDirectDeserialization(MessageCodegenHost& host, std::ostream& os
         continue;
       }
       switch (field->type()) {
-        case google::protobuf::FieldDescriptor::TYPE_STRING:
-        case google::protobuf::FieldDescriptor::TYPE_BYTES:
+        case schema::FieldDescriptor::TYPE_STRING:
+        case schema::FieldDescriptor::TYPE_BYTES:
           values.push_back({item.get(), Kind::kString, "", ""});
           break;
-        case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+        case schema::FieldDescriptor::TYPE_MESSAGE:
           values.push_back(
               {item.get(), repeated ? Kind::kMessageVector : Kind::kMessage,
                "", host.MessageName(field->message_type(), true)});
           break;
-        case google::protobuf::FieldDescriptor::TYPE_ENUM:
+        case schema::FieldDescriptor::TYPE_ENUM:
           if (repeated) {
             const std::string type = host.EnumName(field->enum_type());
             values.push_back({item.get(), Kind::kVector, type, type});
@@ -1879,7 +1881,7 @@ void GeneratePhaserWriter(MessageCodegenHost& host, std::ostream& os) {
         "_phaser_binary_(_phaser_binary) {}\n";
   for (const auto& field : host.fields_in_order()) {
     std::string value = "_phaser_value";
-    if (field->field->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+    if (field->field->type() == schema::FieldDescriptor::TYPE_ENUM) {
       value = "static_cast<std::underlying_type_t<" + field->c_type +
               ">>(_phaser_value)";
     }
@@ -2014,7 +2016,7 @@ void GenerateROSSerialization(MessageCodegenHost& host, std::ostream& os, bool d
                                     ? std::to_string(fixed_extent)
                                     : item->member_name + ".size()";
       std::string bulk_type = codegen::ROSBulkPrimitiveType(descriptor);
-      if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+      if (descriptor->type() == schema::FieldDescriptor::TYPE_ENUM) {
         bulk_type = host.EnumName(descriptor->enum_type());
       }
       if (!bulk_type.empty()) {
@@ -2124,7 +2126,7 @@ void GenerateROSSerialization(MessageCodegenHost& host, std::ostream& os, bool d
                                     ? std::to_string(fixed_extent)
                                     : item->member_name + ".size()";
       std::string bulk_type = codegen::ROSBulkPrimitiveType(descriptor);
-      if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+      if (descriptor->type() == schema::FieldDescriptor::TYPE_ENUM) {
         bulk_type = host.EnumName(descriptor->enum_type());
       }
       if (!bulk_type.empty()) {
@@ -2248,7 +2250,7 @@ void GenerateROSSerialization(MessageCodegenHost& host, std::ostream& os, bool d
 
       const int fixed_extent = host.GetArraySize(descriptor);
       std::string bulk_type = codegen::ROSBulkPrimitiveType(descriptor);
-      if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_ENUM) {
+      if (descriptor->type() == schema::FieldDescriptor::TYPE_ENUM) {
         bulk_type = host.EnumName(descriptor->enum_type());
       }
       if (fixed_extent <= 0) {
@@ -2282,7 +2284,7 @@ void GenerateROSSerialization(MessageCodegenHost& host, std::ostream& os, bool d
             continue;
           }
           if (descriptor->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+                  schema::FieldDescriptor::TYPE_MESSAGE &&
               !host.IsRosIntrinsic(descriptor)) {
             // A hostile count can only reserve one element per four bytes
             // left in the input.  Smaller elements still fit by growing.

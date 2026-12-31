@@ -75,8 +75,10 @@ costs nothing until you actually touch a field.
 
 ## How it works
 
-Phaser runs as a plugin to `protoc`. `protoc` parses your `.proto` files and hands the
-descriptors to Phaser, which emits C++ (`*.phaser.h` / `*.phaser.cc`).
+`phaser-protoc` parses proto2, proto3 and [numbered ROS 1 messages](phaser/docs/phaser_user_guide.md#numbered-ros-1-messages)
+and sends a standard protobuf plugin request to Phaser, which emits C++
+(`*.phaser.h` / `*.phaser.cc`). The driver
+has no built-in generators. The plugin also works with upstream `protoc`.
 
 The key idea is the split between two representations:
 
@@ -592,13 +594,33 @@ QEMU (`bazel query 'tests(//...)'` minus `perf_test`, `receive_fuzz_test`, and
 host-only Python/Rust/shell tests). LibFuzzer and host `protoc-gen-phaser` tests
 are excluded from the armhf job.
 
-### Using Phaser without Bazel
+### Plugin-only compiler
 
-Phaser is a `protoc` plugin, so any build system can drive it as long as the plugin binary
-and dependencies are available:
+`phaser_library` uses two host tools. By default neither needs `libprotobuf`,
+`libprotoc`, or the upstream `protoc` executable. To build just the tools:
 
 ```bash
-protoc --plugin=protoc-gen-phaser=DIR/bin/phaser/compiler/phaser \
+bazel build //phaser/idl:phaser-protoc //phaser/compiler:phaser
+```
+
+Set `--//phaser:descriptor_backend=google` to use `libprotobuf` descriptors in
+the **plugin** instead of the default `standalone` implementation. The parser
+and wire protocol are the same either way. To override a tool for one target,
+pass `protoc = "@com_google_protobuf//:protoc"` or `phaser_plugin = "//path:plugin"`
+to `phaser_library`. Generated libraries still use `libprotobuf` for Phaser Bank
+reflection. Separate `cc_proto_library` targets still use the upstream toolchain.
+
+For ROS 1 input, put `int32 foo := 4` in `my_pkg/msg/Foo.msg` and pass a
+`ros_msg_library` target to `phaser_library`. Every field in every dependency
+also needs a tag. The parser preserves ROS widths and declaration order for
+ROS serialization. See the [CLI, Bazel and CMake examples](phaser/docs/phaser_user_guide.md#numbered-ros-1-messages).
+
+### Using Phaser without Bazel
+
+Run the driver on a POSIX host with an existing output directory:
+
+```bash
+phaser-protoc --plugin=protoc-gen-phaser=/path/to/protoc-gen-phaser \
     --phaser_out=frontend=ros,add_namespace=NS,package_name=PACKAGE,target_name=TARGET:OUTPUT_DIR \
     -I IPATH \
     FILE...
@@ -606,15 +628,22 @@ protoc --plugin=protoc-gen-phaser=DIR/bin/phaser/compiler/phaser \
 
 Output is written to `OUTPUT_DIR/PACKAGE/TARGET`. See the user guide for the full argument
 reference. Use `frontend=protobuf` for the default accessor API and optionally
-add `active_message=true`.
+add `active_message=true`. Supply import roots with `-I` or `--proto_path`,
+including a root containing `google/protobuf/*.proto` when those files are
+imported. Use `--phaser_opt=key=value` to append options. Without `--plugin`,
+the executable `protoc-gen-phaser` is looked up on `PATH`. Other `--NAME_out`
+flags work the same way, including language names. This is not a general
+replacement for protoc's built-in generators, Editions, or non-plugin modes.
+See [compiler parity checks](phaser/idl/parity/README.md) for interoperability tests.
 
 ### CMake
 
-[`CMakeLists.txt`](CMakeLists.txt) builds the `phaser_runtime` library and the
-`protoc-gen-phaser` plugin, and defines `phaser_add_library()`, which generates and
+[`CMakeLists.txt`](CMakeLists.txt) builds `phaser_runtime`, `phaser-protoc` and
+`protoc-gen-phaser`, and defines `phaser_add_library()`, which generates and
 builds a library the way `phaser_library` does in Bazel. A parent project's Abseil,
 cpp_toolbelt and protobuf targets are used when they exist; anything missing is fetched
-with `FetchContent`.
+with `FetchContent`. Select the plugin backend with
+`-DPHASER_DESCRIPTOR_BACKEND=standalone` (default) or `google`.
 
 ```cmake
 FetchContent_Declare(phaser GIT_REPOSITORY https://github.com/dallison/phaser.git GIT_TAG ...)
@@ -623,14 +652,16 @@ FetchContent_MakeAvailable(phaser)
 phaser_add_library(foo_phaser
     PROTOS foo/foo.proto
     IMPORTS google/protobuf/any.proto
-    IMPORT_DIRS ${CMAKE_SOURCE_DIR} ${protobuf_SOURCE_DIR}/src
+    IMPORT_DIRS ${CMAKE_SOURCE_DIR} ${PROTOBUF_INCLUDE_DIR}
     ADD_NAMESPACE phaser)
 ```
 
 `PROTOS` and `IMPORTS` are named by import path. `IMPORTS` lists the imported files that
 need phaser code too. The library's short header is included as `"foo/foo.phaser.h"`.
-The plugin runs on the build host, so a cross-compile does not build it; build it for the
-host and pass its path in `PHASER_PLUGIN_EXECUTABLE`.
+Set `PROTOBUF_INCLUDE_DIR` above to the directory containing `google/protobuf/any.proto`.
+When cross-compiling, build the tools for the host separately and pass their
+paths in `PHASER_PROTOC_EXECUTABLE` and `PHASER_PLUGIN_EXECUTABLE`, or supply
+`PROTOC` and `PLUGIN` directly to `phaser_add_library`.
 
 ### Accessor names
 
@@ -641,6 +672,7 @@ accessor, so that presence accessor is named `_phaser_has_<name>()` instead.
 
 | Path | Description |
 | --- | --- |
+| `phaser/idl/` | Plugin-only driver, proto2/proto3 and numbered ROS 1 parsers, linker and wire protocol. |
 | `phaser/compiler/` | The `protoc` plugin (`gen`, `enum_gen`, `message_gen`, and the C frontend emitter). |
 | `phaser/runtime/` | The runtime library: `Message`, fields, vectors, unions, wire-format, the Phaser Bank, the C API, and `PayloadBuffer` glue. |
 | `phaser/phaser_library.bzl` | The `phaser_library` Bazel rule and supporting aspect. |

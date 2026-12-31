@@ -1,8 +1,35 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//phaser:copts.bzl", "PHASER_PROTOC_COPTS")
 load("//phaser:features.bzl", "phaser_generator_feature_defines")
 
 package(default_visibility = ["//visibility:public"])
+
+# `defines` propagates the selected descriptor ABI to every generator,
+# including the separately linked wire and optional codegen plugins.
+cc_library(
+    name = "descriptors",
+    srcs = [
+        "descriptors.cc",
+        "options.cc",
+    ],
+    hdrs = [
+        "descriptors.h",
+        "options.h",
+        "standalone_descriptors.h",
+    ],
+    copts = PHASER_PROTOC_COPTS,
+    defines = select({
+        "//phaser:google_descriptors": ["PHASER_USE_GOOGLE_DESCRIPTORS=1"],
+        "//conditions:default": [],
+    }),
+    deps = ["//phaser/idl:wire"] + select({
+        # In protobuf 34 the recommended :protobuf alias also generates the
+        # well-known types with protoc-gen-cpp and pulls in the importer.
+        # :protobuf_nowkt exports just the runtime, including descriptor.pb.*.
+        "//phaser:google_descriptors": ["@com_google_protobuf//:protobuf_nowkt"],
+        "//conditions:default": [],
+    }),
+)
 
 _GENERATOR_SRCS = [
     "enum_gen.cc",
@@ -22,14 +49,14 @@ _GENERATOR_HDRS = [
 ]
 
 _GENERATOR_DEPS = [
-    "//phaser:options_cc_proto",
+    ":descriptors",
+    "//phaser/idl:wire",
     "@com_google_absl//absl/container:flat_hash_map",
     "@com_google_absl//absl/container:flat_hash_set",
     "@com_google_absl//absl/status",
     "@com_google_absl//absl/status:statusor",
     "@com_google_absl//absl/strings",
     "@com_google_absl//absl/strings:str_format",
-    "@com_google_protobuf//:protoc_lib",
 ]
 
 cc_library(
@@ -49,6 +76,20 @@ alias(
     actual = ":message_generator",
 )
 
+cc_test(
+    name = "descriptors_test",
+    size = "small",
+    srcs = ["descriptors_test.cc"],
+    copts = PHASER_PROTOC_COPTS,
+    data = ["//phaser:valgrind.supp"],
+    deps = [
+        ":descriptors",
+        ":message_generator",
+        "//phaser/idl:wire",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
 cc_binary(
     name = "phaser",
     srcs = [
@@ -57,11 +98,9 @@ cc_binary(
     copts = PHASER_PROTOC_COPTS + phaser_generator_feature_defines(),
     deps = [
         ":message_generator",
+        "//phaser/idl:wire",
         "//phaser/plugins:protobuf_codegen",
         "//phaser/plugins:ros_codegen",
-        "@com_google_absl//absl/flags:flag",
-        "@com_google_absl//absl/flags:parse",
-        "@com_google_protobuf//:protoc_lib",
     ] + select({
         "//phaser:enable_arrow_setting": ["//phaser/plugins:arrow_codegen"],
         "//conditions:default": [],

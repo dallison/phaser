@@ -8,9 +8,7 @@
 #include <string>
 #include <string_view>
 
-namespace google::protobuf {
-class FieldDescriptor;
-}
+#include "phaser/compiler/descriptors.h"
 
 namespace phaser {
 
@@ -21,15 +19,15 @@ namespace arrow_codegen {
 
 std::string ArrowQuoted(MessageCodegenHost& host, std::string_view text);
 bool ArrowFieldNullable(MessageCodegenHost& host,
-                        const google::protobuf::FieldDescriptor* field);
+                        const schema::FieldDescriptor* field);
 const char* ArrowScalarAdd(MessageCodegenHost& host,
-                           const google::protobuf::FieldDescriptor* field);
+                           const schema::FieldDescriptor* field);
 const char* ArrowScalarWrite(MessageCodegenHost& host,
-                             const google::protobuf::FieldDescriptor* field);
+                             const schema::FieldDescriptor* field);
 const char* ArrowScalarRead(MessageCodegenHost& host,
-                            const google::protobuf::FieldDescriptor* field);
+                            const schema::FieldDescriptor* field);
 void GenerateArrowSchemaField(MessageCodegenHost& host, std::ostream& os,
-                             const google::protobuf::FieldDescriptor* field,
+                             const schema::FieldDescriptor* field,
                              const std::string& name, bool nullable);
 void GenerateArrowWriteField(MessageCodegenHost& host, std::ostream& os,
                              const FieldInfo& field, int index);

@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
@@ -11,6 +12,17 @@ load("//phaser:features.bzl", "phaser_generator_feature_flags")
 package(default_visibility = ["//visibility:public"])
 
 phaser_generator_feature_flags()
+
+string_flag(
+    name = "descriptor_backend",
+    build_setting_default = "standalone",
+    values = ["standalone", "google"],
+)
+
+config_setting(
+    name = "google_descriptors",
+    flag_values = {":descriptor_backend": "google"},
+)
 
 config_setting(
     name = "enable_c_setting",
@@ -48,12 +60,18 @@ proto_library(
     deps = ["@com_google_protobuf//:descriptor_proto"],
 )
 
+# Retain the public bindings for explicit consumers. Neither host tool
+# needs to generate C++ from options.proto.
 cc_proto_library(
     name = "options_cc_proto",
+    tags = ["manual"],
     deps = [":options_proto"],
 )
 
-exports_files(["valgrind.supp"])
+exports_files([
+    "options.proto",
+    "valgrind.supp",
+])
 
 cc_library(
     name = "generator_features",

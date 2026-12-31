@@ -57,7 +57,7 @@ std::string SanitizeIdent(std::string name) {
   return name;
 }
 
-std::string FlatMessageName(const google::protobuf::Descriptor* desc) {
+std::string FlatMessageName(const schema::Descriptor* desc) {
   if (desc->containing_type() == nullptr) {
     return std::string(desc->name());
   }
@@ -65,7 +65,7 @@ std::string FlatMessageName(const google::protobuf::Descriptor* desc) {
          std::string(desc->name());
 }
 
-std::string FlatEnumName(const google::protobuf::EnumDescriptor* desc) {
+std::string FlatEnumName(const schema::EnumDescriptor* desc) {
   if (desc->containing_type() == nullptr) {
     return std::string(desc->name());
   }
@@ -80,11 +80,11 @@ std::string CPrefixFrom(const std::string& package, const std::string& flat) {
   return "phaser_" + SanitizeIdent(package) + "_" + SanitizeIdent(flat);
 }
 
-std::string CMessagePrefix(const google::protobuf::Descriptor* desc) {
+std::string CMessagePrefix(const schema::Descriptor* desc) {
   return CPrefixFrom(std::string(desc->file()->package()), FlatMessageName(desc));
 }
 
-std::string CEnumPrefix(const google::protobuf::EnumDescriptor* desc) {
+std::string CEnumPrefix(const schema::EnumDescriptor* desc) {
   return CPrefixFrom(std::string(desc->file()->package()), FlatEnumName(desc));
 }
 
@@ -102,13 +102,13 @@ void EnsureType(std::ostream& decl, std::vector<std::string>* declared,
   decl << "typedef struct " << prefix << " " << prefix << ";\n";
 }
 
-void EmitEnum(const google::protobuf::EnumDescriptor* desc, std::ostream& decl,
+void EmitEnum(const schema::EnumDescriptor* desc, std::ostream& decl,
               std::ostream* rust) {
   const std::string prefix = CEnumPrefix(desc);
   decl << "typedef int32_t " << prefix << ";\n";
   decl << "enum {\n";
   for (int i = 0; i < desc->value_count(); ++i) {
-    const google::protobuf::EnumValueDescriptor* value = desc->value(i);
+    const schema::EnumValueDescriptor* value = desc->value(i);
     decl << "  " << prefix << "_" << value->name() << " = " << value->number()
          << ",\n";
   }
@@ -120,7 +120,7 @@ void EmitEnum(const google::protobuf::EnumDescriptor* desc, std::ostream& decl,
   *rust << "#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub struct " << rust_name
         << "(pub i32);\nimpl " << rust_name << " {\n";
   for (int i = 0; i < desc->value_count(); ++i) {
-    const google::protobuf::EnumValueDescriptor* value = desc->value(i);
+    const schema::EnumValueDescriptor* value = desc->value(i);
     *rust << "    pub const " << RustIdent(std::string(value->name()))
           << ": Self = Self(" << value->number() << ");\n";
   }
@@ -171,22 +171,19 @@ std::string Qualified(const std::string& package, const std::string& added,
 }  // namespace
 
 std::string MessageGenerator::CppMessageType(
-    const google::protobuf::Descriptor* desc) const {
-  if (desc->full_name() == "google.protobuf.Any") {
-    return "::phaser::AnyMessage";
-  }
+    const schema::Descriptor* desc) const {
   return Qualified(std::string(desc->file()->package()), added_namespace_,
                    FlatMessageName(desc));
 }
 
 std::string MessageGenerator::CppEnumType(
-    const google::protobuf::EnumDescriptor* desc) const {
+    const schema::EnumDescriptor* desc) const {
   return Qualified(std::string(desc->file()->package()), added_namespace_,
                    FlatEnumName(desc));
 }
 
 std::string MessageGenerator::RustMessageType(
-    const google::protobuf::Descriptor* desc) const {
+    const schema::Descriptor* desc) const {
   if (desc->full_name() == "google.protobuf.Any") {
     return "AnyMessage";
   }
@@ -194,11 +191,11 @@ std::string MessageGenerator::RustMessageType(
 }
 
 void MessageGenerator::EmitCField(
-    const google::protobuf::FieldDescriptor* field, std::ostream& decl,
+    const schema::FieldDescriptor* field, std::ostream& decl,
     std::ostream& def, std::ostream* rust_extern, std::ostream* rust_body,
     std::vector<std::string>* declared_types, const std::string& self_prefix,
     const std::string& self_cxx, const std::string& self_raw) {
-  if (field->type() == google::protobuf::FieldDescriptor::TYPE_GROUP) {
+  if (field->type() == schema::FieldDescriptor::TYPE_GROUP) {
     return;
   }
   const std::string proto_name(field->name());
@@ -214,9 +211,10 @@ void MessageGenerator::EmitCField(
     return self_prefix + "_" + method;
   };
 
-  if (field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+  if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
     const bool any = IsAny(field);
-    const std::string child_cpp = CppMessageType(field->message_type());
+    const std::string child_cpp =
+        any ? "::phaser::AnyMessage" : CppMessageType(field->message_type());
     const std::string child_prefix =
         any ? "phaser_AnyMessage" : CMessagePrefix(field->message_type());
     const std::string child_rust = RustMessageType(field->message_type());
@@ -357,52 +355,52 @@ void MessageGenerator::EmitCField(
   std::string enum_cpp;
   std::string enum_rust;
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       break;
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       c_type = "int64_t";
       rust_type = "i64";
       break;
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       c_type = "uint32_t";
       rust_type = "u32";
       break;
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       c_type = "uint64_t";
       rust_type = "u64";
       break;
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       c_type = "float";
       rust_type = "f32";
       break;
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       c_type = "double";
       rust_type = "f64";
       break;
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       kind = Kind::kBool;
       c_type = "uint8_t";
       rust_type = "bool";
       break;
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_STRING:
       kind = Kind::kString;
       c_type = "PhaserBytes";
       rust_type = "String";
       c_zero = "PhaserBytes{nullptr, size_t{0}}";
       break;
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_BYTES:
       kind = Kind::kBytes;
       c_type = "PhaserBytes";
       rust_type = "Vec<u8>";
       c_zero = "PhaserBytes{nullptr, size_t{0}}";
       break;
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       kind = Kind::kEnum;
       c_type = "int32_t";
       enum_cpp = CppEnumType(field->enum_type());

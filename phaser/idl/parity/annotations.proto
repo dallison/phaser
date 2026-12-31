@@ -1,0 +1,19 @@
+syntax = "proto2";
+package parity;
+
+import "google/protobuf/descriptor.proto";
+
+message Annotation {
+  repeated string tags = 1;
+  optional string note = 2 [retention = RETENTION_SOURCE];
+}
+
+extend google.protobuf.FileOptions {
+  optional string source_tag = 51001 [retention = RETENTION_SOURCE];
+}
+extend google.protobuf.MessageOptions {
+  optional Annotation annotation = 51002;
+}
+
+// This file is both a direct input and an import in different test cases.
+option (source_tag) = "dependency";

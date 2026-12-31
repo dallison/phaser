@@ -1,0 +1,27 @@
+syntax = "proto3";
+package parity.modern;
+
+import "phaser/idl/parity/proto2.proto";
+
+message Batch {
+  message Item {
+    string display_name = 1 [json_name = "label"];
+  }
+
+  // The real oneof collides with the default synthetic oneof name.
+  optional int32 count = 1;
+  map<string, Item> by_name = 2;
+  oneof _count {
+    bytes raw = 3;
+    legacy.Envelope parsed = 4;
+  }
+  repeated fixed32 ids = 5 [packed = false];
+  optional Item latest = 6;
+}
+
+service Exchange {
+  /* Bidirectional stream. */
+  rpc Transfer(stream Batch) returns (stream .parity.legacy.Envelope) {
+    option deprecated = true;
+  }
+}

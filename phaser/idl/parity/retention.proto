@@ -1,0 +1,15 @@
+syntax = "proto3";
+package parity;
+
+import public "phaser/idl/parity/annotations.proto";
+
+option (source_tag) = "target";
+
+message Event {
+  option (annotation) = {
+    tags: "first"
+    note: "source only"
+    tags: "second"
+  };
+  int32 id = 1;
+}

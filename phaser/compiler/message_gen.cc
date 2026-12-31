@@ -4,7 +4,7 @@
 
 #include "phaser/compiler/generator_plugin.h"
 #include "phaser/compiler/message_gen.h"
-#include "phaser/plugins/ros/ros_codegen_helpers.h"
+#include "phaser/plugins/ros/gen/ros_codegen_helpers.h"
 
 #include <ctype.h>
 
@@ -12,13 +12,14 @@
 #include <array>
 #include <cassert>
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <set>
 
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_replace.h"
-#include "phaser/options.pb.h"
+#include "phaser/compiler/options.h"
 
 namespace phaser {
 
@@ -27,8 +28,8 @@ namespace phaser {
 // the payload, and repeated elements sync themselves.  Any is treated as
 // needing a sync since its contents are not known statically.
 static bool NeedsPayloadSync(
-    const google::protobuf::Descriptor* desc,
-    absl::flat_hash_set<const google::protobuf::Descriptor*>* visited) {
+    const schema::Descriptor* desc,
+    absl::flat_hash_set<const schema::Descriptor*>* visited) {
   const std::string_view name = desc->full_name();
   if (name == "google.protobuf.Timestamp" ||
       name == "google.protobuf.Duration" || name == "std_msgs.Header" ||
@@ -40,7 +41,7 @@ static bool NeedsPayloadSync(
   }
   for (int i = 0; i < desc->field_count(); ++i) {
     const auto* field = desc->field(i);
-    if (field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+    if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
         !field->is_repeated() &&
         NeedsPayloadSync(field->message_type(), visited)) {
       return true;
@@ -49,8 +50,8 @@ static bool NeedsPayloadSync(
   return false;
 }
 
-static bool NeedsPayloadSync(const google::protobuf::Descriptor* desc) {
-  absl::flat_hash_set<const google::protobuf::Descriptor*> visited;
+static bool NeedsPayloadSync(const schema::Descriptor* desc) {
+  absl::flat_hash_set<const schema::Descriptor*> visited;
   return NeedsPayloadSync(desc, &visited);
 }
 
@@ -58,14 +59,14 @@ static bool NeedsPayloadSync(const google::protobuf::Descriptor* desc) {
 // This mirrors the field filtering in GenerateRosSyncToPayload.  Repeated
 // elements are reached only through temporary handles, which sync themselves,
 // so repeated fields never have work.
-static bool HasSyncToPayloadWork(const google::protobuf::Descriptor* desc) {
+static bool HasSyncToPayloadWork(const schema::Descriptor* desc) {
   for (int i = 0; i < desc->field_count(); ++i) {
     const auto* field = desc->field(i);
-    if (field->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE ||
+    if (field->type() != schema::FieldDescriptor::TYPE_MESSAGE ||
         field->is_repeated()) {
       continue;
     }
-    const bool in_oneof = field->containing_oneof() != nullptr;
+    const bool in_oneof = field->real_containing_oneof() != nullptr;
     if (!in_oneof && !field->is_repeated() &&
         field->message_type()->full_name() == "google.protobuf.Any") {
       continue;
@@ -251,7 +252,7 @@ std::string MessageGenerator::MemberVariableName(
 }
 
 std::string MessageGenerator::OneofVariantTypeName(
-    const google::protobuf::OneofDescriptor* oneof) const {
+    const schema::OneofDescriptor* oneof) const {
   std::string name;
   bool capitalize = true;
   for (char c : oneof->name()) {
@@ -266,7 +267,7 @@ std::string MessageGenerator::OneofVariantTypeName(
 }
 
 std::string MessageGenerator::OneofAlternativeTypeName(
-    const google::protobuf::FieldDescriptor* field) const {
+    const schema::FieldDescriptor* field) const {
   std::string name(field->camelcase_name());
   if (!name.empty()) {
     name[0] = static_cast<char>(std::toupper(name[0]));
@@ -275,27 +276,24 @@ std::string MessageGenerator::OneofAlternativeTypeName(
 }
 
 int MessageGenerator::GetArraySize(
-    const google::protobuf::FieldDescriptor* field) const {
-  if (!field->options().HasExtension(phaser::array_size)) {
-    return 0;
-  }
-  return static_cast<int>(field->options().GetExtension(phaser::array_size));
+    const schema::FieldDescriptor* field) const {
+  return static_cast<int>(schema::ArraySize(field).value_or(0));
 }
 
 bool MessageGenerator::UsesArrayFacade(
-    const google::protobuf::FieldDescriptor* field) const {
+    const schema::FieldDescriptor* field) const {
   return IsRosFrontend() && GetArraySize(field) > 0;
 }
 
 absl::Status MessageGenerator::ValidateArraySizeOption(
-    const google::protobuf::FieldDescriptor* field) const {
-  if (!field->options().HasExtension(phaser::array_size)) {
+    const schema::FieldDescriptor* field) const {
+  const auto size = schema::ArraySize(field);
+  if (!size) {
     return absl::OkStatus();
   }
-  const int fixed_array_size = GetArraySize(field);
   const std::string context =
       absl::StrFormat("%s.%s", message_->full_name(), field->name());
-  if (fixed_array_size <= 0) {
+  if (*size == 0 || *size > std::numeric_limits<int>::max()) {
     return absl::InvalidArgumentError(absl::StrFormat(
         "phaser.array_size must be positive on field %s", context));
   }
@@ -326,11 +324,16 @@ absl::Status MessageGenerator::ValidateFieldOptions() const {
   }
   for (int i = 0; i < message_->field_count(); i++) {
     const auto* field = message_->field(i);
+    if (field->type() == schema::FieldDescriptor::TYPE_GROUP) {
+      return absl::InvalidArgumentError(absl::StrFormat(
+          "Groups are not supported: %s.%s", message_->full_name(),
+          field->name()));
+    }
     if (absl::Status status = ValidateArraySizeOption(field); !status.ok()) {
       return status;
     }
     if (IsRosFrontend() && IsRosIntrinsic(field) &&
-        field->containing_oneof() != nullptr) {
+        field->real_containing_oneof() != nullptr) {
       return absl::InvalidArgumentError(
           absl::StrFormat("ROS intrinsic field %s.%s cannot be in a oneof",
                           message_->full_name(), field->name()));
@@ -356,8 +359,8 @@ absl::Status MessageGenerator::ValidateFieldOptions() const {
 }
 
 absl::Status MessageGenerator::ValidateRosMetadataOptions() const {
-  if (!generate_ros_metadata_ &&
-      !message_->options().HasExtension(phaser::ros_message)) {
+  const auto message_metadata = schema::RosMetadata(message_);
+  if (!generate_ros_metadata_ && !message_metadata.present) {
     return absl::OkStatus();
   }
   if (codegen::RosDataType(message_).empty()) {
@@ -369,19 +372,18 @@ absl::Status MessageGenerator::ValidateRosMetadataOptions() const {
   bool has_ros_constant_enums = false;
   for (int i = 0; i < message_->enum_type_count(); ++i) {
     const auto* enum_type = message_->enum_type(i);
-    if (!enum_type->options().HasExtension(phaser::ros_enum)) {
+    const auto metadata = schema::RosMetadata(enum_type);
+    if (!metadata.present) {
       continue;
     }
     has_ros_constant_enums = true;
-    if (enum_type->options().GetExtension(phaser::ros_enum).type().empty()) {
+    if (metadata.type.empty()) {
       return absl::InvalidArgumentError(
           absl::StrFormat("phaser.ros_enum.type must not be empty on enum %s",
                           enum_type->full_name()));
     }
   }
-  const auto& message_metadata =
-      message_->options().GetExtension(phaser::ros_message);
-  if (has_ros_constant_enums && !message_metadata.constants().empty()) {
+  if (has_ros_constant_enums && !message_metadata.constants.empty()) {
     return absl::InvalidArgumentError(absl::StrFormat(
         "message %s cannot combine phaser.ros_message.constants with "
         "phaser.ros_enum constant groups",
@@ -395,26 +397,25 @@ absl::Status MessageGenerator::ValidateRosMetadataOptions() const {
           "ROS type for field %s.%s is ambiguous; set phaser.ros_field.type",
           message_->full_name(), field->name()));
     }
-    const auto& field_metadata =
-        field->options().GetExtension(phaser::ros_field);
+    const auto field_metadata = schema::RosMetadata(field);
     if (!codegen::IsRosBuiltinType(field_type) &&
-        field->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
-        field_metadata.nested_md5_text().empty()) {
+        field->type() != schema::FieldDescriptor::TYPE_MESSAGE &&
+        field_metadata.nested_md5_text.empty()) {
       return absl::InvalidArgumentError(absl::StrFormat(
           "non-builtin ROS field %s.%s must map to a protobuf message or "
           "provide nested_md5_text",
           message_->full_name(), field->name()));
     }
-    if (!field_metadata.nested_md5_text().empty() &&
-        field_metadata.nested_data_type().empty()) {
+    if (!field_metadata.nested_md5_text.empty() &&
+        field_metadata.nested_data_type.empty()) {
       return absl::InvalidArgumentError(absl::StrFormat(
           "non-protobuf ROS field %s.%s must provide nested_data_type",
           message_->full_name(), field->name()));
     }
     if (!codegen::IsRosBuiltinType(field_type) &&
-        field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+        field->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
         codegen::RosDataType(field->message_type()).empty() &&
-        field_metadata.nested_md5_text().empty()) {
+        field_metadata.nested_md5_text.empty()) {
       return absl::InvalidArgumentError(absl::StrFormat(
           "cannot infer ROS datatype for nested field %s.%s referencing %s",
           message_->full_name(), field->name(),
@@ -432,11 +433,11 @@ absl::Status MessageGenerator::ValidateRosHeaderDescriptor() const {
   const auto* stamp = message_->FindFieldByName("stamp");
   const auto* frame_id = message_->FindFieldByName("frame_id");
   if (seq == nullptr ||
-      seq->type() != google::protobuf::FieldDescriptor::TYPE_UINT32 ||
+      seq->type() != schema::FieldDescriptor::TYPE_UINT32 ||
       stamp == nullptr ||
-      stamp->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE ||
+      stamp->type() != schema::FieldDescriptor::TYPE_MESSAGE ||
       !IsRosTime(stamp->message_type()) || frame_id == nullptr ||
-      frame_id->type() != google::protobuf::FieldDescriptor::TYPE_STRING) {
+      frame_id->type() != schema::FieldDescriptor::TYPE_STRING) {
     return absl::InvalidArgumentError(
         "std_msgs.Header must declare uint32 seq, "
         "google.protobuf.Timestamp stamp, and string frame_id");
@@ -445,7 +446,7 @@ absl::Status MessageGenerator::ValidateRosHeaderDescriptor() const {
 }
 
 std::string MessageGenerator::EnumName(
-    const google::protobuf::EnumDescriptor* desc) {
+    const schema::EnumDescriptor* desc) {
   std::string name(desc->name());
   if (desc->containing_type() != nullptr) {
     name = std::string(desc->containing_type()->name()) + "_" + name;
@@ -466,22 +467,14 @@ std::string MessageGenerator::EnumName(
 }
 
 std::string MessageGenerator::MessageName(
-    const google::protobuf::Descriptor* desc, bool is_ref) {
+    const schema::Descriptor* desc, bool is_ref) {
   if (is_ref && IsAny(desc)) {
     return "::phaser::AnyMessage";
   }
-  std::string full_name(desc->full_name());
-  // If the message is in our package, use the short name.
-  if (full_name.find(package_name_) == std::string::npos) {
-    std::string cpp_name =
-        absl::StrReplaceAll(desc->full_name(), {{".", "::"}});
-    if (added_namespace_.empty()) {
-      return cpp_name;
-    }
-    // Add the namespace between the final :: and the message name.
-    size_t pos = cpp_name.rfind("::");
-    return cpp_name.substr(0, pos) + "::" + added_namespace_ +
-           cpp_name.substr(pos);
+  // Only an exact package match makes the short name visible. Nested
+  // messages use a flattened class name inside their declaring namespace.
+  if (desc->file()->package() != package_name_) {
+    return CppMessageType(desc);
   }
   std::string name(desc->name());
   if (desc->containing_type() != nullptr) {
@@ -491,42 +484,42 @@ std::string MessageGenerator::MessageName(
 }
 
 std::string MessageGenerator::FieldCFieldType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_INT32:
       return "Int32Field<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
       return "Int32Field<false, true>";
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       return "Int32Field<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_INT64:
       return "Int64Field<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
       return "Int64Field<false, true>";
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "Int64Field<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_UINT32:
       return "Uint32Field<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "Uint32Field<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_UINT64:
       return "Uint64Field<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "Uint64Field<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "DoubleField<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "FloatField<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "BoolField<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return "EnumField<" + EnumName(field->enum_type()) + ", " +
              EnumName(field->enum_type()) + "Stringizer, " +
              EnumName(field->enum_type()) + "Parser>";
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return "StringField";
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       if (IsAny(field)) {
         return "AnyField";
       }
@@ -537,7 +530,7 @@ std::string MessageGenerator::FieldCFieldType(
                                          : "IndirectMessageField<") +
              MessageName(field->message_type(), true) + ">";
 
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       std::cerr << "Groups are not supported\n";
       exit(1);
   }
@@ -546,44 +539,44 @@ std::string MessageGenerator::FieldCFieldType(
 }
 
 std::string MessageGenerator::FieldInfoType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_INT32:
       return "::phaser::FieldType::kFieldInt32";
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
       return "::phaser::FieldType::kFieldInt32";
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       return "::phaser::FieldType::kFieldInt32";
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_INT64:
       return "::phaser::FieldType::kFieldInt64";
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
       return "::phaser::FieldType::kFieldInt64";
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "::phaser::FieldType::kFieldInt64";
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_UINT32:
       return "::phaser::FieldType::kFieldInt32";
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "::phaser::FieldType::kFieldInt32";
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_UINT64:
       return "::phaser::FieldType::kFieldInt64";
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "::phaser::FieldType::kFieldInt64";
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "::phaser::FieldType::kFieldDouble";
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "::phaser::FieldType::kFieldFloat";
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "::phaser::FieldType::kFieldBool";
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return "::phaser::FieldType::kFieldEnum";
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_STRING:
       return "::phaser::FieldType::kFieldString";
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return "::phaser::FieldType::kFieldBytes";
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       return "::phaser::FieldType::kFieldMessage";
 
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       std::cerr << "Groups are not supported\n";
       exit(1);
   }
@@ -592,39 +585,39 @@ std::string MessageGenerator::FieldInfoType(
 }
 
 std::string MessageGenerator::FieldCType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       return "int32_t";
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "int64_t";
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "uint32_t";
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "uint64_t";
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "double";
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "float";
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "bool";
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return EnumName(field->enum_type());
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return "std::string_view";
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       if (IsRosFrontend() && IsRosIntrinsic(field)) {
         return RosIntrinsicCType(field);
       }
       return MessageName(field->message_type(), true);
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       std::cerr << "Groups are not supported\n";
       exit(1);
   }
@@ -633,7 +626,7 @@ std::string MessageGenerator::FieldCType(
 }
 
 std::string MessageGenerator::FieldRepeatedCType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   const int fixed_array_size = GetArraySize(field);
   if (IsRosFrontend() && fixed_array_size > 0) {
     return FieldRepeatedArrayCType(field, fixed_array_size);
@@ -642,49 +635,49 @@ std::string MessageGenerator::FieldRepeatedCType(
 }
 
 std::string MessageGenerator::FieldRepeatedVectorCType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   std::string packed = field->is_packed() ? ", true>" : ", false>";
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_INT32:
       return "PrimitiveVectorField<int32_t, false, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
       return "PrimitiveVectorField<int32_t, false, true" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       return "PrimitiveVectorField<int32_t, true, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_INT64:
       return "PrimitiveVectorField<int64_t, false, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
       return "PrimitiveVectorField<int64_t, false, true" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "PrimitiveVectorField<int64_t, true, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_UINT32:
       return "PrimitiveVectorField<uint32_t, false, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "PrimitiveVectorField<uint32_t, true, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_UINT64:
       return "PrimitiveVectorField<uint64_t, false, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "PrimitiveVectorField<uint64_t, true, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "PrimitiveVectorField<double, true, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "PrimitiveVectorField<float, true, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "PrimitiveVectorField<bool, false, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return "EnumVectorField<" + EnumName(field->enum_type()) + ", " +
              EnumName(field->enum_type()) + "Stringizer, " +
              EnumName(field->enum_type()) + "Parser" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return "StringVectorField";
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       if (IsRosFrontend() && IsRosIntrinsic(field)) {
         return RosIntrinsicVectorFieldType(field);
       }
       return "MessageVectorField<" + MessageName(field->message_type(), true) +
              ">";
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       std::cerr << "Groups are not supported\n";
       exit(1);
   }
@@ -693,60 +686,60 @@ std::string MessageGenerator::FieldRepeatedVectorCType(
 }
 
 std::string MessageGenerator::FieldRepeatedArrayCType(
-    const google::protobuf::FieldDescriptor* field, int fixed_array_size) {
+    const schema::FieldDescriptor* field, int fixed_array_size) {
   const std::string extent = std::to_string(fixed_array_size);
   const std::string packed = field->is_packed() ? ", true>" : ", false>";
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_INT32:
       return "PrimitiveArrayField<int32_t, " + extent + ", false, false" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
       return "PrimitiveArrayField<int32_t, " + extent + ", false, true" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       return "PrimitiveArrayField<int32_t, " + extent + ", true, false" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_INT64:
       return "PrimitiveArrayField<int64_t, " + extent + ", false, false" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
       return "PrimitiveArrayField<int64_t, " + extent + ", false, true" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "PrimitiveArrayField<int64_t, " + extent + ", true, false" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_UINT32:
       return "PrimitiveArrayField<uint32_t, " + extent + ", false, false" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "PrimitiveArrayField<uint32_t, " + extent + ", true, false" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_UINT64:
       return "PrimitiveArrayField<uint64_t, " + extent + ", false, false" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "PrimitiveArrayField<uint64_t, " + extent + ", true, false" +
              packed;
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "PrimitiveArrayField<double, " + extent + ", true, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "PrimitiveArrayField<float, " + extent + ", true, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "PrimitiveArrayField<bool, " + extent + ", false, false" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return "EnumArrayField<" + EnumName(field->enum_type()) + ", " + extent +
              ", " + EnumName(field->enum_type()) + "Stringizer, " +
              EnumName(field->enum_type()) + "Parser" + packed;
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return "StringArrayField<" + extent + ">";
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       if (IsRosFrontend() && IsRosIntrinsic(field)) {
         return RosIntrinsicArrayFieldType(field, extent);
       }
       return "MessageArrayField<" + MessageName(field->message_type(), true) +
              ", " + extent + ">";
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       std::cerr << "Groups are not supported\n";
       exit(1);
   }
@@ -754,45 +747,45 @@ std::string MessageGenerator::FieldRepeatedArrayCType(
 }
 
 std::string MessageGenerator::FieldUnionCType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_INT32:
       return "UnionInt32Field<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
       return "UnionInt32Field<false, true>";
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       return "UnionInt32Field<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_INT64:
       return "UnionInt64Field<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
       return "UnionInt64Field<false, true>";
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return "UnionInt64Field<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_UINT32:
       return "UnionUint32Field<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return "UnionUint32Field<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_UINT64:
       return "UnionUint64Field<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return "UnionUint64Field<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return "UnionDoubleField<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return "UnionFloatField<true, false>";
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return "UnionBoolField<false, false>";
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return "UnionEnumField<" + EnumName(field->enum_type()) + ", " +
              EnumName(field->enum_type()) + "Stringizer, " +
              EnumName(field->enum_type()) + "Parser>";
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return "UnionStringField";
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       return "UnionMessageField<" + MessageName(field->message_type(), true) +
              ">";
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       std::cerr << "Groups are not supported\n";
       exit(1);
   }
@@ -801,36 +794,36 @@ std::string MessageGenerator::FieldUnionCType(
 }
 
 uint32_t MessageGenerator::FieldBinarySize(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   switch (field->type()) {
-    case google::protobuf::FieldDescriptor::TYPE_INT32:
-    case google::protobuf::FieldDescriptor::TYPE_SINT32:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
+    case schema::FieldDescriptor::TYPE_INT32:
+    case schema::FieldDescriptor::TYPE_SINT32:
+    case schema::FieldDescriptor::TYPE_SFIXED32:
       return 4;
-    case google::protobuf::FieldDescriptor::TYPE_INT64:
-    case google::protobuf::FieldDescriptor::TYPE_SINT64:
-    case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
+    case schema::FieldDescriptor::TYPE_INT64:
+    case schema::FieldDescriptor::TYPE_SINT64:
+    case schema::FieldDescriptor::TYPE_SFIXED64:
       return 8;
-    case google::protobuf::FieldDescriptor::TYPE_UINT32:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED32:
+    case schema::FieldDescriptor::TYPE_UINT32:
+    case schema::FieldDescriptor::TYPE_FIXED32:
       return 4;
-    case google::protobuf::FieldDescriptor::TYPE_UINT64:
-    case google::protobuf::FieldDescriptor::TYPE_FIXED64:
+    case schema::FieldDescriptor::TYPE_UINT64:
+    case schema::FieldDescriptor::TYPE_FIXED64:
       return 8;
-    case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
+    case schema::FieldDescriptor::TYPE_DOUBLE:
       return 8;
-    case google::protobuf::FieldDescriptor::TYPE_FLOAT:
+    case schema::FieldDescriptor::TYPE_FLOAT:
       return 4;
-    case google::protobuf::FieldDescriptor::TYPE_BOOL:
+    case schema::FieldDescriptor::TYPE_BOOL:
       return 1;
-    case google::protobuf::FieldDescriptor::TYPE_ENUM:
+    case schema::FieldDescriptor::TYPE_ENUM:
       return 4;
-    case google::protobuf::FieldDescriptor::TYPE_STRING:
-    case google::protobuf::FieldDescriptor::TYPE_BYTES:
+    case schema::FieldDescriptor::TYPE_STRING:
+    case schema::FieldDescriptor::TYPE_BYTES:
       return 4;
-    case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+    case schema::FieldDescriptor::TYPE_MESSAGE:
       return 4;
-    case google::protobuf::FieldDescriptor::TYPE_GROUP:
+    case schema::FieldDescriptor::TYPE_GROUP:
       std::cerr << "Groups are not supported\n";
       exit(1);
   }
@@ -838,29 +831,29 @@ uint32_t MessageGenerator::FieldBinarySize(
   abort();
 }
 
-bool MessageGenerator::IsAny(const google::protobuf::Descriptor* desc) {
+bool MessageGenerator::IsAny(const schema::Descriptor* desc) {
   return desc->full_name() == "google.protobuf.Any";
 }
 
 bool MessageGenerator::IsRosTime(
-    const google::protobuf::Descriptor* desc) const {
+    const schema::Descriptor* desc) const {
   return desc != nullptr && desc->full_name() == "google.protobuf.Timestamp";
 }
 
 bool MessageGenerator::IsRosDuration(
-    const google::protobuf::Descriptor* desc) const {
+    const schema::Descriptor* desc) const {
   return desc != nullptr && desc->full_name() == "google.protobuf.Duration";
 }
 
 bool MessageGenerator::IsRosHeader(
-    const google::protobuf::Descriptor* desc) const {
+    const schema::Descriptor* desc) const {
   return desc != nullptr && desc->full_name() == "std_msgs.Header";
 }
 
 bool MessageGenerator::IsRosIntrinsic(
-    const google::protobuf::FieldDescriptor* field) const {
+    const schema::FieldDescriptor* field) const {
   if (field == nullptr ||
-      field->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+      field->type() != schema::FieldDescriptor::TYPE_MESSAGE) {
     return false;
   }
   const auto* desc = field->message_type();
@@ -868,7 +861,7 @@ bool MessageGenerator::IsRosIntrinsic(
 }
 
 std::string MessageGenerator::RosIntrinsicFieldType(
-    const google::protobuf::FieldDescriptor* field, bool stored_inline) {
+    const schema::FieldDescriptor* field, bool stored_inline) {
   const std::string args = MessageName(field->message_type(), true) +
                            (stored_inline ? ", true>" : ">");
   if (IsRosTime(field->message_type())) {
@@ -882,7 +875,7 @@ std::string MessageGenerator::RosIntrinsicFieldType(
 }
 
 std::string MessageGenerator::RosIntrinsicVectorFieldType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   const std::string backend = MessageName(field->message_type(), true);
   if (IsRosTime(field->message_type())) {
     return "RosTimeVectorField<" + backend + ">";
@@ -893,7 +886,7 @@ std::string MessageGenerator::RosIntrinsicVectorFieldType(
 }
 
 std::string MessageGenerator::RosIntrinsicArrayFieldType(
-    const google::protobuf::FieldDescriptor* field, const std::string& extent) {
+    const schema::FieldDescriptor* field, const std::string& extent) {
   const std::string backend = MessageName(field->message_type(), true);
   if (IsRosTime(field->message_type())) {
     return "RosTimeArrayField<" + backend + ", " + extent + ">";
@@ -904,7 +897,7 @@ std::string MessageGenerator::RosIntrinsicArrayFieldType(
 }
 
 std::string MessageGenerator::RosIntrinsicCType(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   if (IsRosTime(field->message_type())) {
     return "::ros::Time";
   }
@@ -915,15 +908,15 @@ std::string MessageGenerator::RosIntrinsicCType(
   return "::std_msgs::Header";
 }
 
-bool MessageGenerator::IsAny(const google::protobuf::FieldDescriptor* field) {
-  return field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+bool MessageGenerator::IsAny(const schema::FieldDescriptor* field) {
+  return field->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
          field->message_type()->full_name() == "google.protobuf.Any";
 }
 
 void MessageGenerator::CompileUnions() {
   for (int i = 0; i < message_->field_count(); i++) {
     const auto& field = message_->field(i);
-    const google::protobuf::OneofDescriptor* oneof = field->containing_oneof();
+    const schema::OneofDescriptor* oneof = field->real_containing_oneof();
     if (oneof == nullptr) {
       // Not a oneof, already handled in CompileFields.
       continue;
@@ -962,7 +955,7 @@ void MessageGenerator::CompileFields() {
   for (int i = 0; i < message_->field_count(); i++) {
     const auto& field = message_->field(i);
     std::string field_type;
-    const google::protobuf::OneofDescriptor* oneof = field->containing_oneof();
+    const schema::OneofDescriptor* oneof = field->real_containing_oneof();
     uint32_t field_size;
     uint32_t next_id = id;
     if (oneof != nullptr) {
@@ -995,9 +988,9 @@ void MessageGenerator::CompileFields() {
     } else {
       field_type = FieldCFieldType(field);
       field_size = FieldBinarySize(field);
-      if (field->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
-          field->type() != google::protobuf::FieldDescriptor::TYPE_STRING &&
-          field->type() != google::protobuf::FieldDescriptor::TYPE_BYTES) {
+      if (field->type() != schema::FieldDescriptor::TYPE_MESSAGE &&
+          field->type() != schema::FieldDescriptor::TYPE_STRING &&
+          field->type() != schema::FieldDescriptor::TYPE_BYTES) {
         // Strings and messages don't consume a presence bit.
         next_id++;
       } else {
@@ -1054,12 +1047,12 @@ void MessageGenerator::FinalizeOffsetsAndSizes() {
 }
 
 bool MessageGenerator::StoresMessageInline(
-    const google::protobuf::FieldDescriptor* field) {
+    const schema::FieldDescriptor* field) {
   // A ROS message has no presence for its nested messages, so they are
   // normally all set and storing them inline costs no space.
   if (!IsRosFrontend() ||
-      field->type() != google::protobuf::FieldDescriptor::TYPE_MESSAGE ||
-      field->is_repeated() || field->containing_oneof() != nullptr ||
+      field->type() != schema::FieldDescriptor::TYPE_MESSAGE ||
+      field->is_repeated() || field->real_containing_oneof() != nullptr ||
       IsAny(field)) {
     return false;
   }
@@ -1067,26 +1060,26 @@ bool MessageGenerator::StoresMessageInline(
   // contain itself.
   const auto* type = field->message_type();
   const auto* container = field->containing_type();
-  absl::flat_hash_set<const google::protobuf::Descriptor*> visited;
+  absl::flat_hash_set<const schema::Descriptor*> visited;
   return type != container &&
          !codegen::ReachesThroughSingularFields(type, container, &visited);
 }
 
 bool MessageGenerator::OwnsAtMostBlocks(
-    const google::protobuf::Descriptor* type, int& blocks) {
+    const schema::Descriptor* type, int& blocks) {
   for (int i = 0; i < type->field_count(); ++i) {
     const auto* field = type->field(i);
-    if (field->is_repeated() || field->containing_oneof() != nullptr) {
+    if (field->is_repeated() || field->real_containing_oneof() != nullptr) {
       return false;
     }
     switch (field->type()) {
-      case google::protobuf::FieldDescriptor::TYPE_STRING:
-      case google::protobuf::FieldDescriptor::TYPE_BYTES:
+      case schema::FieldDescriptor::TYPE_STRING:
+      case schema::FieldDescriptor::TYPE_BYTES:
         if (--blocks < 0) {
           return false;
         }
         break;
-      case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+      case schema::FieldDescriptor::TYPE_MESSAGE:
         if (!StoresMessageInline(field) ||
             !OwnsAtMostBlocks(field->message_type(), blocks)) {
           return false;
@@ -1287,8 +1280,7 @@ absl::Status MessageGenerator::GenerateHeader(std::ostream& os) {
 }
 
 void MessageGenerator::GenerateRosMetadata(std::ostream& os) {
-  if (!generate_ros_metadata_ &&
-      !message_->options().HasExtension(phaser::ros_message)) {
+  if (!generate_ros_metadata_ && !schema::RosMetadata(message_).present) {
     return;
   }
   os << "  static constexpr std::string_view RosDataType() { return \""
@@ -1315,17 +1307,16 @@ void MessageGenerator::GenerateRosMetadata(std::ostream& os) {
   }
   for (int i = 0; i < message_->field_count(); ++i) {
     const auto* field = message_->field(i);
-    const auto& field_metadata =
-        field->options().GetExtension(phaser::ros_field);
+    const auto field_metadata = schema::RosMetadata(field);
     const std::string field_type = codegen::RosFieldType(field);
     const std::string field_name = codegen::RosFieldName(field);
     generate_separator();
     if (codegen::IsRosBuiltinType(field_type)) {
       os << "    text += \"" << absl::CEscape(field_type + " " + field_name)
          << "\";\n";
-    } else if (!field_metadata.nested_md5_text().empty()) {
+    } else if (!field_metadata.nested_md5_text.empty()) {
       os << "    text += ::phaser::Md5(\""
-         << absl::CEscape(field_metadata.nested_md5_text()) << "\");\n";
+         << absl::CEscape(field_metadata.nested_md5_text) << "\");\n";
       os << "    text += \" " << absl::CEscape(field_name) << "\";\n";
     } else {
       os << "    text += " << MessageName(field->message_type())
@@ -1341,7 +1332,7 @@ void MessageGenerator::GenerateRosSyncToPayload(std::ostream& os) {
   os << "  void SyncToPayload() const override {\n";
   for (const auto& field : fields_) {
     if (field->field->type() !=
-            google::protobuf::FieldDescriptor::TYPE_MESSAGE ||
+            schema::FieldDescriptor::TYPE_MESSAGE ||
         field->field->is_repeated() || IsAny(field->field) ||
         !NeedsPayloadSync(field->field->message_type())) {
       continue;
@@ -1353,7 +1344,7 @@ void MessageGenerator::GenerateRosSyncToPayload(std::ostream& os) {
     for (size_t i = 0; i < union_info->members.size(); ++i) {
       const auto& member = union_info->members[i];
       if (member->field->type() !=
-              google::protobuf::FieldDescriptor::TYPE_MESSAGE ||
+              schema::FieldDescriptor::TYPE_MESSAGE ||
           !NeedsPayloadSync(member->field->message_type())) {
         continue;
       }
@@ -1375,7 +1366,7 @@ void MessageGenerator::GenerateRosSyncToPayload(std::ostream& os) {
   for (const auto& [oneof, union_info] : unions_) {
     for (const auto& member : union_info->members) {
       if (member->field->type() ==
-              google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+              schema::FieldDescriptor::TYPE_MESSAGE &&
           NeedsPayloadSync(member->field->message_type())) {
         union_syncs = true;
       }
@@ -1391,7 +1382,7 @@ void MessageGenerator::GenerateRosSyncToPayload(std::ostream& os) {
     os << "    return false";
     for (const auto& field : fields_) {
       if (field->field->type() !=
-              google::protobuf::FieldDescriptor::TYPE_MESSAGE ||
+              schema::FieldDescriptor::TYPE_MESSAGE ||
           field->field->is_repeated() || IsAny(field->field) ||
           !NeedsPayloadSync(field->field->message_type())) {
         continue;
@@ -1565,7 +1556,7 @@ void MessageGenerator::GenerateRosOneofTypes(std::ostream& os) {
          << field->field->number() << ";\n";
       os << "      static constexpr bool kIsMessage = "
          << (field->field->type() ==
-                     google::protobuf::FieldDescriptor::TYPE_MESSAGE
+                     schema::FieldDescriptor::TYPE_MESSAGE
                  ? "true"
                  : "false")
          << ";\n";
@@ -1908,12 +1899,12 @@ void MessageGenerator::GenerateSizeFunctions(std::ostream& os) {
         "PresenceMaskSize(); }\n";
 }
 
-std::vector<const google::protobuf::Descriptor*>
+std::vector<const schema::Descriptor*>
 MessageGenerator::ReachableMessageTypes() const {
-  std::vector<const google::protobuf::Descriptor*> reachable;
-  std::set<const google::protobuf::Descriptor*> visited;
-  std::function<void(const google::protobuf::Descriptor*)> visit =
-      [&](const google::protobuf::Descriptor* descriptor) {
+  std::vector<const schema::Descriptor*> reachable;
+  std::set<const schema::Descriptor*> visited;
+  std::function<void(const schema::Descriptor*)> visit =
+      [&](const schema::Descriptor* descriptor) {
         if (descriptor == nullptr || !visited.insert(descriptor).second) {
           return;
         }
@@ -1921,7 +1912,7 @@ MessageGenerator::ReachableMessageTypes() const {
         for (int i = 0; i < descriptor->field_count(); ++i) {
           const auto* field = descriptor->field(i);
           if (field->type() ==
-              google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+              schema::FieldDescriptor::TYPE_MESSAGE) {
             visit(field->message_type());
           }
         }
@@ -2240,22 +2231,22 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
   if (field->field->is_repeated()) {
     // Generate repeated accessor.
     switch (field->field->type()) {
-      case google::protobuf::FieldDescriptor::TYPE_INT32:
-      case google::protobuf::FieldDescriptor::TYPE_SINT32:
-      case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
-      case google::protobuf::FieldDescriptor::TYPE_INT64:
-      case google::protobuf::FieldDescriptor::TYPE_SINT64:
-      case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
-      case google::protobuf::FieldDescriptor::TYPE_UINT32:
-      case google::protobuf::FieldDescriptor::TYPE_FIXED32:
-      case google::protobuf::FieldDescriptor::TYPE_UINT64:
-      case google::protobuf::FieldDescriptor::TYPE_FIXED64:
-      case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
-      case google::protobuf::FieldDescriptor::TYPE_FLOAT:
-      case google::protobuf::FieldDescriptor::TYPE_BOOL:
-      case google::protobuf::FieldDescriptor::TYPE_ENUM:
-      case google::protobuf::FieldDescriptor::TYPE_STRING:
-      case google::protobuf::FieldDescriptor::TYPE_BYTES:
+      case schema::FieldDescriptor::TYPE_INT32:
+      case schema::FieldDescriptor::TYPE_SINT32:
+      case schema::FieldDescriptor::TYPE_SFIXED32:
+      case schema::FieldDescriptor::TYPE_INT64:
+      case schema::FieldDescriptor::TYPE_SINT64:
+      case schema::FieldDescriptor::TYPE_SFIXED64:
+      case schema::FieldDescriptor::TYPE_UINT32:
+      case schema::FieldDescriptor::TYPE_FIXED32:
+      case schema::FieldDescriptor::TYPE_UINT64:
+      case schema::FieldDescriptor::TYPE_FIXED64:
+      case schema::FieldDescriptor::TYPE_DOUBLE:
+      case schema::FieldDescriptor::TYPE_FLOAT:
+      case schema::FieldDescriptor::TYPE_BOOL:
+      case schema::FieldDescriptor::TYPE_ENUM:
+      case schema::FieldDescriptor::TYPE_STRING:
+      case schema::FieldDescriptor::TYPE_BYTES:
         os << "  " << field->c_type << " " << sanitized_field_name
            << "(size_t index) const {\n";
         os << "    return " << member_name << ".Get(index);\n";
@@ -2275,9 +2266,9 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
 
         // Strings have different accessors from primitive fields.
         if (field->field->type() ==
-                google::protobuf::FieldDescriptor::TYPE_STRING ||
+                schema::FieldDescriptor::TYPE_STRING ||
             field->field->type() ==
-                google::protobuf::FieldDescriptor::TYPE_BYTES) {
+                schema::FieldDescriptor::TYPE_BYTES) {
           os << "  template <typename Str>\n";
           os << "  void add_" << field_name << "(Str value) {\n";
           os << "    " << member_name << ".Add(value);\n";
@@ -2308,7 +2299,7 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
           os << "    return " << member_name << ".AsSpan();\n";
           os << "  }\n";
           if (field->field->type() ==
-              google::protobuf::FieldDescriptor::TYPE_ENUM) {
+              schema::FieldDescriptor::TYPE_ENUM) {
             os << "  const ::phaser::" << FieldMemberType(*field) << "& "
                << sanitized_field_name << "() const {\n";
             os << "    return " << member_name << ";\n";
@@ -2321,7 +2312,7 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
           }
         }
         break;
-      case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+      case schema::FieldDescriptor::TYPE_MESSAGE:
         os << "  size_t " << field_name << "_size() const {\n";
         os << "    return " << member_name << ".Size();\n";
         os << "  }\n";
@@ -2360,29 +2351,29 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
         os << "    return " << member_name << ".Allocate(n);\n";
         os << "  }\n";
         break;
-      case google::protobuf::FieldDescriptor::TYPE_GROUP:
+      case schema::FieldDescriptor::TYPE_GROUP:
         std::cerr << "Groups are not supported\n";
         exit(1);
     }
   } else {
     // Non-repeated fields.
     switch (field->field->type()) {
-      case google::protobuf::FieldDescriptor::TYPE_INT32:
-      case google::protobuf::FieldDescriptor::TYPE_SINT32:
-      case google::protobuf::FieldDescriptor::TYPE_SFIXED32:
-      case google::protobuf::FieldDescriptor::TYPE_INT64:
-      case google::protobuf::FieldDescriptor::TYPE_SINT64:
-      case google::protobuf::FieldDescriptor::TYPE_SFIXED64:
-      case google::protobuf::FieldDescriptor::TYPE_UINT32:
-      case google::protobuf::FieldDescriptor::TYPE_FIXED32:
-      case google::protobuf::FieldDescriptor::TYPE_UINT64:
-      case google::protobuf::FieldDescriptor::TYPE_FIXED64:
-      case google::protobuf::FieldDescriptor::TYPE_DOUBLE:
-      case google::protobuf::FieldDescriptor::TYPE_FLOAT:
-      case google::protobuf::FieldDescriptor::TYPE_BOOL:
-      case google::protobuf::FieldDescriptor::TYPE_ENUM:
-      case google::protobuf::FieldDescriptor::TYPE_STRING:
-      case google::protobuf::FieldDescriptor::TYPE_BYTES:
+      case schema::FieldDescriptor::TYPE_INT32:
+      case schema::FieldDescriptor::TYPE_SINT32:
+      case schema::FieldDescriptor::TYPE_SFIXED32:
+      case schema::FieldDescriptor::TYPE_INT64:
+      case schema::FieldDescriptor::TYPE_SINT64:
+      case schema::FieldDescriptor::TYPE_SFIXED64:
+      case schema::FieldDescriptor::TYPE_UINT32:
+      case schema::FieldDescriptor::TYPE_FIXED32:
+      case schema::FieldDescriptor::TYPE_UINT64:
+      case schema::FieldDescriptor::TYPE_FIXED64:
+      case schema::FieldDescriptor::TYPE_DOUBLE:
+      case schema::FieldDescriptor::TYPE_FLOAT:
+      case schema::FieldDescriptor::TYPE_BOOL:
+      case schema::FieldDescriptor::TYPE_ENUM:
+      case schema::FieldDescriptor::TYPE_STRING:
+      case schema::FieldDescriptor::TYPE_BYTES:
         os << "  " << field->c_type << " " << sanitized_field_name
            << "() const {\n";
         if (union_index == -1) {
@@ -2407,9 +2398,9 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
         os << "    " << member_name << ".Clear" << suffix << "();\n";
         os << "  }\n";
         if (field->field->type() ==
-                google::protobuf::FieldDescriptor::TYPE_STRING ||
+                schema::FieldDescriptor::TYPE_STRING ||
             field->field->type() ==
-                google::protobuf::FieldDescriptor::TYPE_BYTES) {
+                schema::FieldDescriptor::TYPE_BYTES) {
           os << "  template <typename Str>\n";
           os << "  void set_" << field_name << "(Str value) {\n";
           if (union_index != -1) {
@@ -2443,7 +2434,7 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
         }
         break;
 
-      case google::protobuf::FieldDescriptor::TYPE_MESSAGE:
+      case schema::FieldDescriptor::TYPE_MESSAGE:
         os << "  void clear_" << field_name << "() {\n";
         os << "    " << member_name << ".Clear" << suffix << "();\n";
         os << "  }\n";
@@ -2494,7 +2485,7 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
         // needed here.
 
         break;
-      case google::protobuf::FieldDescriptor::TYPE_GROUP:
+      case schema::FieldDescriptor::TYPE_GROUP:
         std::cerr << "Groups are not supported\n";
         exit(1);
     }
@@ -2525,7 +2516,7 @@ void MessageGenerator::GenerateNestedTypes(std::ostream& os) {
        << EnumName(enum_gen->enum_) << ";\n";
     // Generate enum constant aliases.
     for (int i = 0; i < enum_gen->enum_->value_count(); i++) {
-      const google::protobuf::EnumValueDescriptor* value =
+      const schema::EnumValueDescriptor* value =
           enum_gen->enum_->value(i);
       os << "  static constexpr " << enum_gen->enum_->name() << " "
          << value->name() << " = " << EnumName(enum_gen->enum_) << "_"
@@ -2535,19 +2526,17 @@ void MessageGenerator::GenerateNestedTypes(std::ostream& os) {
 }
 
 void MessageGenerator::GenerateFieldNumbers(std::ostream& os) {
-  for (auto& field : fields_) {
-    std::string name(field->field->camelcase_name());
-    name = absl::StrFormat("k%c%s", toupper(name[0]), name.substr(1));
-    os << "  static constexpr int " << name
-       << "FieldNumber = " << field->field->number() << ";\n";
-  }
+  auto emit = [&](const schema::FieldDescriptor* field) {
+    std::string name(field->camelcase_name());
+    // A legal identifier containing only underscores has no camel-case form.
+    if (name.empty()) name = std::string(field->name());
+    name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+    os << "  static constexpr int k" << name
+       << "FieldNumber = " << field->number() << ";\n";
+  };
+  for (const auto& field : fields_) emit(field->field);
   for (auto& [oneof, u] : unions_) {
-    for (auto& field : u->members) {
-      std::string name(field->field->camelcase_name());
-      name = absl::StrFormat("k%c%s", toupper(name[0]), name.substr(1));
-      os << "  static constexpr int " << name
-         << "FieldNumber = " << field->field->number() << ";\n";
-    }
+    for (const auto& field : u->members) emit(field->field);
   }
 }
 
@@ -2567,7 +2556,7 @@ void MessageGenerator::GenerateStreamer(std::ostream& os) {
         os << "  case " << member->field->number() << ":\n";
         os << "    msg." << u->member_name << ".PrintIndent(os);\n";
         if (member->field->type() ==
-            google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+            schema::FieldDescriptor::TYPE_MESSAGE) {
           os << "    os << \"" << member->field->name() << " \";\n";
         } else {
           os << "    os << \"" << member->field->name() << ": \";\n";
@@ -2584,14 +2573,14 @@ void MessageGenerator::GenerateStreamer(std::ostream& os) {
       os << "  for (auto v : msg." << field->member_name << ") {\n";
       os << "    msg." << field->member_name << ".PrintIndent(os);\n";
       if (field->field->type() ==
-          google::protobuf::FieldDescriptor::TYPE_ENUM) {
+          schema::FieldDescriptor::TYPE_ENUM) {
         os << "    os << \"" << field->field->name() << ": \" << "
            << EnumName(field->field->enum_type())
            << "Stringizer()(v) << std::endl;\n";
       } else if (field->field->type() ==
-                     google::protobuf::FieldDescriptor::TYPE_STRING ||
+                     schema::FieldDescriptor::TYPE_STRING ||
                  field->field->type() ==
-                     google::protobuf::FieldDescriptor::TYPE_BYTES) {
+                     schema::FieldDescriptor::TYPE_BYTES) {
         os << "    os << \"" << field->field->name()
            << ": \\\"\" << v << \"\\\"\" << std::endl;\n";
       } else if (IsRosFrontend() && IsRosIntrinsic(field->field)) {
@@ -2609,7 +2598,7 @@ void MessageGenerator::GenerateStreamer(std::ostream& os) {
       os << "    msg." << field->member_name << ".PrintIndent(os);\n";
       // e.g.    os << "str: " << msg.str_ << std::endl;
       if (field->field->type() ==
-          google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+          schema::FieldDescriptor::TYPE_MESSAGE) {
         // Prootobuf doesn't put a colon after the name.
         os << "    os << \"" << field->field->name() << " \" << msg.";
       } else {
@@ -2655,7 +2644,7 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
           // A ROS intrinsic element is a value, not a bound message, so it
           // clones through Set/Get like a string rather than through CloneFrom.
           if (field->field->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+                  schema::FieldDescriptor::TYPE_MESSAGE &&
               !IsRosIntrinsic(field->field)) {
             os << "  for (size_t _phaser_index = 0; "
                   "_phaser_index < static_cast<size_t>("
@@ -2671,9 +2660,9 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
             os << "    }\n";
             os << "  }\n";
           } else if (field->field->type() ==
-                         google::protobuf::FieldDescriptor::TYPE_STRING ||
+                         schema::FieldDescriptor::TYPE_STRING ||
                      field->field->type() ==
-                         google::protobuf::FieldDescriptor::TYPE_BYTES) {
+                         schema::FieldDescriptor::TYPE_BYTES) {
             os << "  for (size_t _phaser_index = 0; "
                   "_phaser_index < static_cast<size_t>("
                << fixed_array_size << "); ++_phaser_index) {\n";
@@ -2691,7 +2680,7 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
             os << "  }\n";
           }
         } else if (field->field->type() ==
-                       google::protobuf::FieldDescriptor::TYPE_MESSAGE &&
+                       schema::FieldDescriptor::TYPE_MESSAGE &&
                    !IsRosIntrinsic(field->field)) {
           os << "  " << field->member_name << ".reserve(_phaser_other."
              << field->member_name << ".size());\n";
@@ -2710,7 +2699,7 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
           os << "  }\n";
         }
       } else if (field->field->type() ==
-                 google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+                 schema::FieldDescriptor::TYPE_MESSAGE) {
         os << "  if (_phaser_other." << field->member_name
            << ".IsPresent()) {\n";
         if (IsRosIntrinsic(field->field)) {
@@ -2725,9 +2714,9 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
         os << "    " << field->member_name << ".Clear();\n";
         os << "  }\n";
       } else if (field->field->type() ==
-                     google::protobuf::FieldDescriptor::TYPE_STRING ||
+                     schema::FieldDescriptor::TYPE_STRING ||
                  field->field->type() ==
-                     google::protobuf::FieldDescriptor::TYPE_BYTES) {
+                     schema::FieldDescriptor::TYPE_BYTES) {
         os << "  if (_phaser_other." << field->member_name
            << ".IsPresent()) {\n";
         os << "    " << field->member_name << ".Set(_phaser_other."
@@ -2753,7 +2742,7 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
           auto& field = u->members[i];
           os << "  case " << field->field->number() << ":\n";
           if (field->field->type() ==
-              google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+              schema::FieldDescriptor::TYPE_MESSAGE) {
             os << "    if (absl::Status _phaser_status = " << u->member_name
                << ".template CloneFrom<" << i << ">(_phaser_other."
                << u->member_name << ".template GetReference<" << i << ", "
@@ -2786,7 +2775,7 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
         os << "  for (auto _phaser_value : _phaser_other." << accessor
            << "()) {\n";
         if (field->field->type() ==
-            google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+            schema::FieldDescriptor::TYPE_MESSAGE) {
           os << "    auto _phaser_message = add_" << name << "();\n";
           os << "    if (absl::Status _phaser_status = "
                 "_phaser_message.CloneFrom(_phaser_value); "
@@ -2800,7 +2789,7 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
         os << "  if (_phaser_other." << field->member_name
            << ".IsPresent()) {\n";
         if (field->field->type() ==
-            google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+            schema::FieldDescriptor::TYPE_MESSAGE) {
           os << "    auto* _phaser_message = mutable_" << name << "();\n";
           os << "    if (absl::Status _phaser_status = "
                 "_phaser_message->CloneFrom(_phaser_other."
@@ -3076,23 +3065,23 @@ void MessageGenerator::GenerateFieldInfo(int index,
   std::string field_type = FieldInfoType(field->field);
   std::string fixed_size_string =
       field->field->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_SFIXED32 ||
+                  schema::FieldDescriptor::TYPE_SFIXED32 ||
               field->field->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_SFIXED64 ||
+                  schema::FieldDescriptor::TYPE_SFIXED64 ||
               field->field->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_FIXED32 ||
+                  schema::FieldDescriptor::TYPE_FIXED32 ||
               field->field->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_FIXED64 ||
+                  schema::FieldDescriptor::TYPE_FIXED64 ||
               field->field->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_FLOAT ||
+                  schema::FieldDescriptor::TYPE_FLOAT ||
               field->field->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_DOUBLE
+                  schema::FieldDescriptor::TYPE_DOUBLE
           ? ", true"
           : ", false";
   std::string signed_string =
-      field->field->type() == google::protobuf::FieldDescriptor::TYPE_SINT32 ||
+      field->field->type() == schema::FieldDescriptor::TYPE_SINT32 ||
               field->field->type() ==
-                  google::protobuf::FieldDescriptor::TYPE_SINT64
+                  schema::FieldDescriptor::TYPE_SINT64
           ? ", true"
           : ", false";
   std::string packed_string = field->field->is_packed() ? ", true" : ", false";
@@ -3115,10 +3104,10 @@ void MessageGenerator::GenerateFieldInfo(int index,
     os << ", offsetof(" << MessageName(message_) << ", " << field->member_name
        << ")";
   }
-  if (field->field->type() == google::protobuf::FieldDescriptor::TYPE_MESSAGE) {
+  if (field->field->type() == schema::FieldDescriptor::TYPE_MESSAGE) {
     os << ", \"" << MessageName(field->field->message_type()) << "\"";
   } else if (field->field->type() ==
-             google::protobuf::FieldDescriptor::TYPE_ENUM) {
+             schema::FieldDescriptor::TYPE_ENUM) {
     os << ", \"" << EnumName(field->field->enum_type()) << "\"";
   } else {
     os << fixed_size_string << signed_string;

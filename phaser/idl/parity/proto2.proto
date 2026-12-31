@@ -1,0 +1,33 @@
+syntax = "proto2";
+package parity.legacy;
+
+// Detached comment for the envelope.
+
+// The proto2 case covers defaults that need canonicalization.
+message Envelope {
+  reserved 10, 12 to 14;
+  reserved "previous";
+  extensions 100 to max;
+
+  enum State {
+    option allow_alias = true;
+    OFF = 0;
+    ON = 1;
+    ENABLED = 1;
+    reserved 2 to 4;
+  }
+
+  required int32 id = 1 [default = -0x2a];
+  optional State state = 2 [default = ENABLED];
+  optional string title = 3 [default = "line\n" "two"];
+  optional bytes payload = 4 [default = "\000\xff\""];
+  repeated sint64 samples = 5 [packed = true];
+  optional double limit = 8 [default = -inf];  // Trailing comment.
+}
+
+extend Envelope {
+  optional Envelope.State fallback = 101 [default = ON];
+  optional group Record = 102 {
+    required fixed32 key = 7;
+  }
+}

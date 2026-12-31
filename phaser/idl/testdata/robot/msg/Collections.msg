@@ -1,0 +1,12 @@
+bool[2] flags := 8
+float32[] gains := 4
+string PREFIX=frame #1
+string[2] axes := 9
+string[] labels := 1
+Reading[2] readings := 2
+other_msgs/Status[] states := 10
+int16 MIN_BIAS=-128
+time[1] stamps := 7
+duration[] offsets := 6
+uint64[] ids := 3
+float64[1] limits := 5

@@ -1,0 +1,43 @@
+syntax = "proto2";
+package parity.options;
+
+import "google/protobuf/descriptor.proto";
+
+message Policy {
+  optional string owner = 1;
+  repeated sint32 weights = 2 [packed = true];
+  optional bool enabled = 3;
+}
+
+extend google.protobuf.MethodOptions {
+  optional Policy policy = 52001;
+}
+
+message Envelope {
+  extensions 4 to max;
+  option message_set_wire_format = true;
+}
+
+message Payload {
+  enum Mode {
+    reserved -1, -20 to -10;
+    NORMAL = 0;
+    OTHER = 1;
+  }
+  optional Mode mode = 1 [default = OTHER];
+  map<int64, string> id2name = 2;
+}
+
+extend Envelope {
+  optional Payload payload = 1234;
+}
+
+service Delivery {
+  rpc Dispatch(Payload) returns (Envelope) {
+    option (policy).owner = "team";
+    option (policy).enabled = true;
+  }
+  rpc Check(Envelope) returns (Payload) {
+    option (policy) = { weights: [-5, 0, 15] enabled: false };
+  }
+}

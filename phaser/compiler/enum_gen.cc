@@ -16,7 +16,7 @@ void EnumGenerator::GenerateHeader(std::ostream& os) {
   }
   os << "enum " << name << " : int {\n";
   for (int i = 0; i < enum_->value_count(); i++) {
-    const google::protobuf::EnumValueDescriptor* value = enum_->value(i);
+    const schema::EnumValueDescriptor* value = enum_->value(i);
     std::string const_name(value->name());
     if (enum_->containing_type() != nullptr) {
       const_name = name + "_" + const_name;
@@ -34,7 +34,7 @@ void EnumGenerator::GenerateHeader(std::ostream& os) {
   os << "    switch (e) {\n";
   std::set<int> stringized_numbers;
   for (int i = 0; i < enum_->value_count(); i++) {
-    const google::protobuf::EnumValueDescriptor* value = enum_->value(i);
+    const schema::EnumValueDescriptor* value = enum_->value(i);
     if (!stringized_numbers.insert(value->number()).second) {
       continue;
     }
@@ -54,7 +54,7 @@ void EnumGenerator::GenerateHeader(std::ostream& os) {
   os << "struct " << name << "Parser {\n";
   os << "   " << name << " operator()(const std::string &s) {\n";
   for (int i = 0; i < enum_->value_count(); i++) {
-    const google::protobuf::EnumValueDescriptor* value = enum_->value(i);
+    const schema::EnumValueDescriptor* value = enum_->value(i);
     std::string const_name(value->name());
     if (enum_->containing_type() != nullptr) {
       const_name = name + "_" + const_name;
@@ -90,7 +90,7 @@ void EnumGenerator::GeneratePython(std::ostream& os) {
   // .value() for a number, so only the first declared name is registered.
   std::set<int> seen_numbers;
   for (int i = 0; i < enum_->value_count(); i++) {
-    const google::protobuf::EnumValueDescriptor* value = enum_->value(i);
+    const schema::EnumValueDescriptor* value = enum_->value(i);
     if (!seen_numbers.insert(value->number()).second) {
       continue;
     }

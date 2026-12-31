@@ -24,7 +24,7 @@ struct GeneratorFeatures {
   bool parquet = false;
 };
 
-// Installs features for the duration of one CodeGenerator::Generate call so
+// Installs features for the duration of one CodeGenerator::GenerateFile call so
 // plugins can ask GeneratorFeatureEnabled without threading the struct
 // through every hook.
 class GeneratorFeatureScope {
