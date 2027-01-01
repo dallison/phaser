@@ -1046,6 +1046,11 @@ void MessageGenerator::FinalizeOffsetsAndSizes() {
   binary_size_ = size;
 }
 
+bool MessageGenerator::IsForwardReferenced(
+    const schema::FieldDescriptor* field) const {
+  return field != nullptr && forward_ref_fields_.count(field) > 0;
+}
+
 bool MessageGenerator::StoresMessageInline(
     const schema::FieldDescriptor* field) {
   // A ROS message has no presence for its nested messages, so they are
@@ -1053,7 +1058,7 @@ bool MessageGenerator::StoresMessageInline(
   if (!IsRosFrontend() ||
       field->type() != schema::FieldDescriptor::TYPE_MESSAGE ||
       field->is_repeated() || field->real_containing_oneof() != nullptr ||
-      IsAny(field)) {
+      IsAny(field) || IsForwardReferenced(field)) {
     return false;
   }
   // A type that can reach this one through singular fields would have to
@@ -1140,6 +1145,9 @@ std::string MessageGenerator::FieldMemberType(const FieldInfo& field) const {
   if (singular_message && !says_inline) {
     args += ", false";
   }
+  if (singular_message && IsForwardReferenced(field.field)) {
+    return args + ", " + loc + ", true>";
+  }
   return args + ", " + loc + ">";
 }
 
@@ -1160,13 +1168,38 @@ std::string MessageGenerator::GenerateInlineMessageOffsets(std::ostream& os) {
   return end;
 }
 
-absl::Status MessageGenerator::GenerateHeader(std::ostream& os) {
+void MessageGenerator::GenerateForwardDeclarations(std::ostream& os) {
+  for (const auto& nested : nested_message_gens_) {
+    nested->GenerateForwardDeclarations(os);
+  }
+  os << (IsRosFrontend() ? "struct " : "class ") << MessageName(message_)
+     << ";\n";
+}
+
+absl::Status MessageGenerator::GenerateHeader(
+    std::ostream& os,
+    std::unordered_set<const schema::Descriptor*>* defined_messages) {
   if (absl::Status status = ValidateFieldOptions(); !status.ok()) {
     return status;
   }
   for (const auto& nested : nested_message_gens_) {
-    if (absl::Status status = nested->GenerateHeader(os); !status.ok()) {
+    if (absl::Status status = nested->GenerateHeader(os, defined_messages);
+        !status.ok()) {
       return status;
+    }
+  }
+  forward_ref_fields_.clear();
+  has_forward_ref_fields_ = false;
+  if (defined_messages != nullptr) {
+    for (int i = 0; i < message_->field_count(); ++i) {
+      const auto* field = message_->field(i);
+      if (field->type() == schema::FieldDescriptor::TYPE_MESSAGE &&
+          !IsAny(field) &&
+          field->message_type()->file() == message_->file() &&
+          defined_messages->count(field->message_type()) == 0) {
+        forward_ref_fields_.insert(field);
+        has_forward_ref_fields_ = true;
+      }
     }
   }
   CompileFields();
@@ -1274,11 +1307,108 @@ absl::Status MessageGenerator::GenerateHeader(std::ostream& os) {
   }
   os << "};\n\n";
 
+  if (defined_messages != nullptr) {
+    defined_messages->insert(message_);
+  }
+  if (!has_forward_ref_fields_) {
+    GenerateMainConstructor(os, false);
+    // Steamer outside the class.
+    GenerateStreamer(os);
+    GenerateCopy(os, false);
+  }
+  return absl::OkStatus();
+}
+
+void MessageGenerator::GenerateDeferredHeader(std::ostream& os) {
+  for (const auto& nested : nested_message_gens_) {
+    nested->GenerateDeferredHeader(os);
+  }
+  if (!has_forward_ref_fields_) {
+    return;
+  }
   GenerateMainConstructor(os, false);
-  // Steamer outside the class.
+  GenerateDeferredFieldAccessors(os);
+  os << "inline void " << MessageName(message_)
+     << "::CopyFrom(const ::phaser::Message& _phaser_other) {\n";
+  os << "  const " << MessageName(message_)
+     << "& _phaser_message = static_cast<const " << MessageName(message_)
+     << "&>(_phaser_other);\n";
+  os << "  (void)CloneFrom(_phaser_message);\n";
+  os << "}\n\n";
   GenerateStreamer(os);
   GenerateCopy(os, false);
-  return absl::OkStatus();
+}
+
+void MessageGenerator::GenerateDeferredFieldAccessors(std::ostream& os) {
+  if (IsRosFrontend()) {
+    return;
+  }
+  const std::string cls = MessageName(message_);
+  for (auto& field : fields_) {
+    if (field->IsUnion() || !IsForwardReferenced(field->field)) {
+      continue;
+    }
+    const std::string field_name = field->field->name();
+    const std::string sanitized_field_name = SanitizedIdentifier(field_name);
+    const std::string member_name = field->member_name;
+    if (field->field->is_repeated()) {
+      os << "inline size_t " << cls << "::" << field_name
+         << "_size() const {\n";
+      os << "  return " << member_name << ".Size();\n";
+      os << "}\n";
+      os << "inline void " << cls << "::clear_" << field_name << "() {\n";
+      os << "  " << member_name << ".Clear();\n";
+      os << "}\n";
+      os << "inline " << field->c_type << " " << cls
+         << "::" << sanitized_field_name << "(size_t index) const {\n";
+      os << "  return " << member_name << ".Get(index);\n";
+      os << "}\n";
+      os << "inline " << field->c_type << " " << cls << "::mutable_"
+         << field_name << "(size_t index) {\n";
+      os << "  return " << member_name << ".Mutable(index);\n";
+      os << "}\n";
+      os << "inline " << field->c_type << " " << cls << "::add_" << field_name
+         << "() {\n";
+      os << "  return " << member_name << ".Add();\n";
+      os << "}\n";
+      os << "inline const ::phaser::" << FieldMemberType(*field) << "& " << cls
+         << "::" << sanitized_field_name << "() const {\n";
+      os << "  return " << member_name << ";\n";
+      os << "}\n";
+      os << "inline void " << cls << "::reserve_" << field_name
+         << "(size_t num) {\n";
+      os << "  " << member_name << ".reserve(num);\n";
+      os << "}\n";
+      os << "inline void " << cls << "::resize_" << field_name
+         << "(size_t num) {\n";
+      os << "  " << member_name << ".resize(num);\n";
+      os << "}\n";
+      os << "inline std::vector<" << field->c_type << "> " << cls
+         << "::allocate_" << field_name << "(size_t n) {\n";
+      os << "  return " << member_name << ".Allocate(n);\n";
+      os << "}\n\n";
+    } else {
+      os << "inline void " << cls << "::clear_" << field_name << "() {\n";
+      os << "  " << member_name << ".Clear();\n";
+      os << "}\n";
+      os << "inline void " << cls << "::set_" << field_name
+         << "(::phaser::BufferOffset offset) {\n";
+      os << "  " << member_name << ".SetOffset(offset);\n";
+      os << "}\n";
+      os << "inline const " << field->c_type << "& " << cls
+         << "::" << sanitized_field_name << "() const {\n";
+      os << "  return " << member_name << ".Get();\n";
+      os << "}\n";
+      os << "inline bool " << cls << "::" << PresenceAccessorName(field_name)
+         << "() const {\n";
+      os << "  return " << member_name << ".IsPresent();\n";
+      os << "}\n";
+      os << "inline " << field->c_type << "* " << cls << "::mutable_"
+         << field_name << "() {\n";
+      os << "  return " << member_name << ".Mutable();\n";
+      os << "}\n\n";
+    }
+  }
 }
 
 void MessageGenerator::GenerateRosMetadata(std::ostream& os) {
@@ -1851,7 +1981,7 @@ void MessageGenerator::GenerateCreators(std::ostream& os, bool decl) {
         "{\n"
         "  auto message = TryCreateDynamicMutable(initial_size, "
         "std::move(alloc), std::move(free), std::move(realloc), tuning);\n"
-        "  if (!message.ok()) abort();\n"
+        "  if (!message.ok()) ::abort();\n"
         "  return std::move(*message);\n"
         "}\n\n";
 
@@ -2315,6 +2445,22 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
         }
         break;
       case schema::FieldDescriptor::TYPE_MESSAGE:
+        if (IsForwardReferenced(field->field)) {
+          os << "  size_t " << field_name << "_size() const;\n";
+          os << "  void clear_" << field_name << "();\n";
+          os << "  " << field->c_type << " " << sanitized_field_name
+             << "(size_t index) const;\n";
+          os << "  " << field->c_type << " mutable_" << field_name
+             << "(size_t index);\n";
+          os << "  " << field->c_type << " add_" << field_name << "();\n";
+          os << "  const ::phaser::" << FieldMemberType(*field) << "& "
+             << sanitized_field_name << "() const;\n";
+          os << "  void reserve_" << field_name << "(size_t num);\n";
+          os << "  void resize_" << field_name << "(size_t num);\n";
+          os << "  std::vector<" << field->c_type << "> allocate_" << field_name
+             << "(size_t n);\n";
+          break;
+        }
         os << "  size_t " << field_name << "_size() const {\n";
         os << "    return " << member_name << ".Size();\n";
         os << "  }\n";
@@ -2437,6 +2583,16 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
         break;
 
       case schema::FieldDescriptor::TYPE_MESSAGE:
+        if (union_index == -1 && IsForwardReferenced(field->field)) {
+          os << "  void clear_" << field_name << "();\n";
+          os << "  void set_" << field_name
+             << "(::phaser::BufferOffset offset);\n";
+          os << "  const " << field->c_type << "& " << sanitized_field_name
+             << "() const;\n";
+          os << "  bool " << PresenceAccessorName(field_name) << "() const;\n";
+          os << "  " << field->c_type << "* mutable_" << field_name << "();\n";
+          break;
+        }
         os << "  void clear_" << field_name << "() {\n";
         os << "    " << member_name << ".Clear" << suffix << "();\n";
         os << "  }\n";
@@ -2496,9 +2652,41 @@ void MessageGenerator::GenerateFieldProtobufAccessors(
 
 void MessageGenerator::GenerateUnionProtobufAccessors(std::ostream& os) {
   for (auto& [oneof, u] : unions_) {
+    std::string oneof_name(oneof->name());
+    std::string case_enum_name;
+    bool cap = true;
+    for (char c : oneof_name) {
+      if (c == '_') {
+        cap = true;
+      } else {
+        case_enum_name.push_back(
+            cap ? static_cast<char>(std::toupper(static_cast<unsigned char>(c)))
+                : c);
+        cap = false;
+      }
+    }
+    case_enum_name += "Case";
+    std::string not_set_name;
+    for (char c : oneof_name) {
+      not_set_name.push_back(
+          static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    }
+    not_set_name += "_NOT_SET";
+
     os << "\n  // Oneof " << oneof->name() << "\n";
-    os << "  int " << oneof->name() << "_case() const {\n";
-    os << "    return " << u->member_name << ".Discriminator();\n";
+    os << "  enum " << case_enum_name << " {\n";
+    for (const auto& field : u->members) {
+      std::string name(field->field->camelcase_name());
+      if (name.empty()) name = std::string(field->field->name());
+      name[0] = static_cast<char>(
+          std::toupper(static_cast<unsigned char>(name[0])));
+      os << "    k" << name << " = " << field->field->number() << ",\n";
+    }
+    os << "    " << not_set_name << " = 0,\n";
+    os << "  };\n";
+    os << "  " << case_enum_name << " " << oneof->name() << "_case() const {\n";
+    os << "    return static_cast<" << case_enum_name << ">("
+       << u->member_name << ".Discriminator());\n";
     os << "  }\n";
     for (size_t i = 0; i < u->members.size(); i++) {
       auto& field = u->members[i];
@@ -2625,6 +2813,11 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
     // template the parameter would win the name lookup.
     os << "  template <typename _phaser_Source>\n";
     os << "  absl::Status CloneFrom(const _phaser_Source& _phaser_other);\n\n";
+    if (has_forward_ref_fields_) {
+      os << "  void CopyFrom("
+            "const ::phaser::Message& _phaser_other) override;\n\n";
+      return;
+    }
     os << "  void CopyFrom("
           "const ::phaser::Message& _phaser_other) override {\n";
     os << "    const " << MessageName(message_)

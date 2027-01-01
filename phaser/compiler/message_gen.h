@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -88,7 +89,11 @@ class MessageGenerator {
     }
   }
 
-  absl::Status GenerateHeader(std::ostream& os);
+  void GenerateForwardDeclarations(std::ostream& os);
+  absl::Status GenerateHeader(
+      std::ostream& os,
+      std::unordered_set<const schema::Descriptor*>* defined_messages = nullptr);
+  void GenerateDeferredHeader(std::ostream& os);
   void GenerateSource(std::ostream& os);
   // C frontend declarations and definitions. `rust` receives the safe Rust
   // wrapper when non-null. `declared_types` records opaque struct names
@@ -259,6 +264,10 @@ class MessageGenerator {
   bool generate_active_message_ = false;
   FrontendStyle frontend_style_ = FrontendStyle::kProtobuf;
   bool generate_ros_metadata_ = false;
+  std::unordered_set<const schema::FieldDescriptor*> forward_ref_fields_;
+  bool has_forward_ref_fields_ = false;
+  bool IsForwardReferenced(const schema::FieldDescriptor* field) const;
+  void GenerateDeferredFieldAccessors(std::ostream& os);
 };
 
 }  // namespace phaser

@@ -432,12 +432,22 @@ void Generator::GenerateHeaders(std::ostream& os, std::string* error) {
   }
 
   for (auto& msg_gen : message_gens_) {
-    if (absl::Status status = msg_gen->GenerateHeader(os); !status.ok()) {
+    msg_gen->GenerateForwardDeclarations(os);
+  }
+
+  std::unordered_set<const schema::Descriptor*> defined_messages;
+  for (auto& msg_gen : message_gens_) {
+    if (absl::Status status = msg_gen->GenerateHeader(os, &defined_messages);
+        !status.ok()) {
       if (error != nullptr) {
         *error = std::string(status.message());
       }
       return;
     }
+  }
+
+  for (auto& msg_gen : message_gens_) {
+    msg_gen->GenerateDeferredHeader(os);
   }
 
   CloseNamespace(os);
