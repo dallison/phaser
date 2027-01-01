@@ -41,6 +41,11 @@ absl::Status PhaserStreamTo(const std::string& message_type, const Message& msg,
   if (!bank_info.ok()) {
     return bank_info.status();
   }
+  if ((*bank_info)->stream_to == nullptr) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Phaser message type '%s' was generated without debug-string support",
+        message_type));
+  }
   (*bank_info)->stream_to(msg, os, indent);
   return absl::OkStatus();
 }
@@ -50,6 +55,11 @@ absl::StatusOr<std::string> PhaserBankDebugString(
   absl::StatusOr<BankInfo*> bank_info = GetPhaserBankInfo(message_type);
   if (!bank_info.ok()) {
     return bank_info.status();
+  }
+  if ((*bank_info)->stream_to == nullptr) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Phaser message type '%s' was generated without debug-string support",
+        message_type));
   }
   std::ostringstream os;
   (*bank_info)->stream_to(msg, os, 0);

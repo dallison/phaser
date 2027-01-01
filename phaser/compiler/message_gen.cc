@@ -2846,15 +2846,19 @@ void MessageGenerator::GeneratePhaserBank(std::ostream& os) {
   if (!GeneratorFeatureEnabled("bank")) {
     return;
   }
-  os << "static void " << MessageName(message_)
-     << "StreamTo(const ::phaser::Message& msg, std::ostream& os, int indent) "
-        "{\n";
-  os << "  const " << MessageName(message_) << " *m = static_cast<const "
-     << MessageName(message_) << "*>(&msg);\n";
-  os << "  m->Indent(indent);\n";
-  os << "  os << *m;\n";
-  os << "  m->Indent(-indent);\n";
-  os << "}\n\n";
+  // StreamTo prints via operator<<, which debug_string=false omits.
+  const bool stream_to = GeneratorFeatureEnabled("debug_string");
+  if (stream_to) {
+    os << "static void " << MessageName(message_)
+       << "StreamTo(const ::phaser::Message& msg, std::ostream& os, int indent) "
+          "{\n";
+    os << "  const " << MessageName(message_) << " *m = static_cast<const "
+       << MessageName(message_) << "*>(&msg);\n";
+    os << "  m->Indent(indent);\n";
+    os << "  os << *m;\n";
+    os << "  m->Indent(-indent);\n";
+    os << "}\n\n";
+  }
 
   if (GeneratorFeatureEnabled("protobuf")) {
     os << "static absl::Status " << MessageName(message_)
@@ -3034,7 +3038,11 @@ void MessageGenerator::GeneratePhaserBank(std::ostream& os) {
 
   os << "static ::phaser::BankInfo " << MessageName(message_)
      << "BankInfo = {\n";
-  os << "  .stream_to = " << MessageName(message_) << "StreamTo,\n";
+  if (stream_to) {
+    os << "  .stream_to = " << MessageName(message_) << "StreamTo,\n";
+  } else {
+    os << "  .stream_to = nullptr,\n";
+  }
   if (GeneratorFeatureEnabled("protobuf")) {
     os << "  .serialize_to_buffer = " << MessageName(message_)
        << "SerializeToBuffer,\n";
