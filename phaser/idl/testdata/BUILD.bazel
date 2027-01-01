@@ -17,6 +17,13 @@ proto_library(
 )
 
 phaser_library(
+    name = "reading_no_debug_phaser",
+    add_namespace = "generated",
+    debug_string = False,
+    deps = [":reading_proto"],
+)
+
+phaser_library(
     name = "batch_phaser",
     add_namespace = "generated",
     deps = [":batch_proto"],
@@ -62,6 +69,17 @@ phaser_library(
     direct_header_symlinks = False,
     frontend = "ros",
     deps = [":packet_msg"],
+)
+
+cc_test(
+    name = "no_debug_string_test",
+    srcs = ["no_debug_string_test.cc"],
+    data = ["//phaser:valgrind.supp"],
+    deps = [
+        ":reading_no_debug_phaser",
+        "//phaser/runtime:phaser_runtime",
+        "@com_google_googletest//:gtest_main",
+    ],
 )
 
 cc_test(

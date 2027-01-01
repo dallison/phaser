@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "absl/strings/str_replace.h"
+#include "phaser/compiler/generator_plugin.h"
 #include "phaser/generator_features.h"
 
 namespace phaser {
@@ -641,13 +642,15 @@ void MessageGenerator::GenerateBindings(
        prefix + "_clear(msg: *mut " + raw + ")",
        "    pub fn clear(&mut self) {\n        unsafe { " + prefix +
            "_clear(self.ptr) }\n    }\n");
-  Bind(decl, def, rust_extern_out, rust_body_out,
-       "PhaserBytes " + prefix + "_debug_string(" + const_self + ")",
-       Guard(cpp, true, "return PhaserBytes{nullptr, size_t{0}};") +
-           "  return ::phaser::capi::Copy(h->get()->DebugString());\n",
-       prefix + "_debug_string(msg: *const " + raw + ") -> PhaserBytes",
-       "    pub fn debug_string(&self) -> String {\n        copy_string(unsafe { " +
-           prefix + "_debug_string(self.ptr) })\n    }\n");
+  if (GeneratorFeatureEnabled("debug_string")) {
+    Bind(decl, def, rust_extern_out, rust_body_out,
+         "PhaserBytes " + prefix + "_debug_string(" + const_self + ")",
+         Guard(cpp, true, "return PhaserBytes{nullptr, size_t{0}};") +
+             "  return ::phaser::capi::Copy(h->get()->DebugString());\n",
+         prefix + "_debug_string(msg: *const " + raw + ") -> PhaserBytes",
+         "    pub fn debug_string(&self) -> String {\n        copy_string(unsafe { " +
+             prefix + "_debug_string(self.ptr) })\n    }\n");
+  }
   Bind(decl, def, rust_extern_out, rust_body_out,
        "size_t " + prefix + "_byte_size_long(" + const_self + ")",
        Guard(cpp, true, "return 0;") + "  return h->get()->ByteSizeLong();\n",

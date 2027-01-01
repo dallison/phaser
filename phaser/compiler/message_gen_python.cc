@@ -10,6 +10,7 @@
 #include <string>
 
 #include "absl/strings/str_split.h"
+#include "phaser/compiler/generator_plugin.h"
 #include "phaser/generator_features.h"
 
 namespace phaser {
@@ -340,7 +341,9 @@ void MessageGenerator::GeneratePythonMethods(std::ostream& os) {
     }
   }
   os << "      .def(\"Clear\", &" << cls << "::Clear)\n";
-  os << "      .def(\"DebugString\", &" << cls << "::DebugString)\n";
+  if (GeneratorFeatureEnabled("debug_string")) {
+    os << "      .def(\"DebugString\", &" << cls << "::DebugString)\n";
+  }
   os << "      .def(\"ByteSizeLong\", &" << cls << "::ByteSizeLong)\n";
   os << "      .def(\"SerializeAsString\", [](const " << cls << "& self) {\n";
   os << "        std::string bytes = self.SerializeAsString();\n";
