@@ -18,6 +18,8 @@ class MessageGenerator;
 struct GeneratorFeatures {
   bool protobuf = true;
   bool ros = true;
+  bool bank = true;
+  bool debug_string = true;
   bool c = false;
   bool rust = false;
   bool python = false;
@@ -39,8 +41,8 @@ class GeneratorFeatureScope {
 };
 
 // True when the named optional generator was requested for this invocation
-// (and compiled into the binary). Names: "c", "rust", "python", "arrow",
-// "avro", "parquet".
+// (and compiled into the binary). Names: "protobuf", "ros", "bank",
+// "debug_string", "c", "rust", "python", "arrow", "avro", "parquet".
 bool GeneratorFeatureEnabled(std::string_view name);
 
 // A compile-time plugin for the Phaser message generator. Link a library that

@@ -1233,15 +1233,17 @@ absl::Status MessageGenerator::GenerateHeader(std::ostream& os) {
   os << "  std::string GetFullName() const override { return "
         "std::string(FullName()); }\n";
 
-  os << "  friend std::ostream &operator<<(std::ostream &os, const "
-     << MessageName(message_) << " &msg);\n\n";
+  if (GeneratorFeatureEnabled("debug_string")) {
+    os << "  friend std::ostream &operator<<(std::ostream &os, const "
+       << MessageName(message_) << " &msg);\n\n";
 
-  os << R"XXX(  void DebugDump() const {
+    os << R"XXX(  void DebugDump() const {
     runtime->pb->Dump(std::cout);
     toolbelt::Hexdump(runtime->pb, runtime->pb->hwm);
   }
 
 )XXX";
+  }
 
   GenerateNestedTypes(os);
   GenerateFieldNumbers(os);
@@ -2541,6 +2543,9 @@ void MessageGenerator::GenerateFieldNumbers(std::ostream& os) {
 }
 
 void MessageGenerator::GenerateStreamer(std::ostream& os) {
+  if (!GeneratorFeatureEnabled("debug_string")) {
+    return;
+  }
   os << "inline std::ostream &operator<<(std::ostream &os, [[maybe_unused]] "
         "const "
      << MessageName(message_) << " &msg) {\n";
@@ -2824,6 +2829,9 @@ void MessageGenerator::GenerateCopy(std::ostream& os, bool decl) {
 
 // DebugString
 void MessageGenerator::GenerateDebugString(std::ostream& os) {
+  if (!GeneratorFeatureEnabled("debug_string")) {
+    return;
+  }
   os << R"XXX(
   std::string DebugString() const {
     std::ostringstream os;
@@ -2835,6 +2843,9 @@ void MessageGenerator::GenerateDebugString(std::ostream& os) {
 }
 
 void MessageGenerator::GeneratePhaserBank(std::ostream& os) {
+  if (!GeneratorFeatureEnabled("bank")) {
+    return;
+  }
   os << "static void " << MessageName(message_)
      << "StreamTo(const ::phaser::Message& msg, std::ostream& os, int indent) "
         "{\n";
@@ -3135,6 +3146,9 @@ void MessageGenerator::GenerateFieldInfo(int index,
 }
 
 void MessageGenerator::GenerateMessageInfo(std::ostream& os, bool decl) {
+  if (!GeneratorFeatureEnabled("bank")) {
+    return;
+  }
   if (decl) {
     os << "  static const ::phaser::MessageInfo* GetMessageInfoStatic();\n";
     os << "  const ::phaser::MessageInfo* GetMessageInfo() const override {\n";

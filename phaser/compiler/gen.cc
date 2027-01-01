@@ -196,6 +196,10 @@ bool CodeGenerator::Configure(const std::string& parameter,
       features_.protobuf = OptionEnabled(value);
     } else if (key == "ros") {
       features_.ros = OptionEnabled(value);
+    } else if (key == "bank") {
+      features_.bank = OptionEnabled(value);
+    } else if (key == "debug_string") {
+      features_.debug_string = OptionEnabled(value);
     } else if (key == "rust") {
       features_.rust = OptionEnabled(value);
     } else if (key == "python") {
@@ -485,6 +489,9 @@ void CollectOptionsDescriptors(
 }  // namespace
 
 void Generator::GenerateProtobufDescriptorRegistrations(std::ostream& os) {
+  if (!GeneratorFeatureEnabled("bank")) {
+    return;
+  }
   os << "#include \"phaser/runtime/phaser_bank_protobuf.h\"\n\n";
   std::vector<const schema::FileDescriptor*> files;
   if (!PhaserSkipsDescriptorRegistration(file_)) {

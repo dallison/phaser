@@ -65,13 +65,20 @@ GeneratorFeatureScope::~GeneratorFeatureScope() { ActiveFeatures() = nullptr; }
 bool GeneratorFeatureEnabled(std::string_view name) {
   const GeneratorFeatures* features = ActiveFeatures();
   if (features == nullptr) {
-    return name == "protobuf" || name == "ros";
+    return name == "protobuf" || name == "ros" || name == "bank" ||
+           name == "debug_string";
   }
   if (name == "protobuf") {
     return features->protobuf;
   }
   if (name == "ros") {
     return features->ros;
+  }
+  if (name == "bank") {
+    return features->bank;
+  }
+  if (name == "debug_string") {
+    return features->debug_string;
   }
   if (name == "c") {
     return features->c;

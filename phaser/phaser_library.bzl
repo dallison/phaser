@@ -114,6 +114,8 @@ def _phaser_action(
         ros_metadata,
         protobuf,
         ros,
+        bank,
+        debug_string,
         rust,
         python,
         arrow,
@@ -136,6 +138,10 @@ def _phaser_action(
         options.append("protobuf=false")
     if not ros:
         options.append("ros=false")
+    if not bank:
+        options.append("bank=false")
+    if not debug_string:
+        options.append("debug_string=false")
     if rust:
         options.append("rust=true")
     if python:
@@ -377,6 +383,8 @@ def _phaser_impl(ctx):
         ctx.attr.ros_metadata,
         ctx.attr.protobuf,
         ctx.attr.ros,
+        ctx.attr.bank,
+        ctx.attr.debug_string,
         ctx.attr.rust,
         ctx.attr.python,
         arrow,
@@ -428,6 +436,8 @@ _phaser_gen = rule(
         "ros_metadata": attr.bool(default = False),
         "protobuf": attr.bool(default = True),
         "ros": attr.bool(default = True),
+        "bank": attr.bool(default = True),
+        "debug_string": attr.bool(default = True),
         "rust": attr.bool(default = False),
         "python": attr.bool(default = False),
         "arrow": attr.bool(default = False),
@@ -511,6 +521,8 @@ def phaser_library(
         ros_metadata = False,
         protobuf = True,
         ros = True,
+        bank = True,
+        debug_string = True,
         rust = False,
         python = False,
         arrow = False,
@@ -544,6 +556,14 @@ def phaser_library(
             protobuf callbacks then return an error.
         ros: generate ROS-wire methods. Defaults to True. Set to False only
             when no client converts these messages to or from ROS wire.
+        bank: generate PhaserBank registration (BankInfo tables, embedded
+            file descriptors) and MessageInfo reflection
+            (GetMessageInfoStatic). Defaults to True. Set to False only when
+            no client looks messages up by name through the bank;
+            GetMessageInfo() then returns the base-class nullptr.
+        debug_string: generate DebugString(), operator<< and DebugDump().
+            Defaults to True. Set to False only when no client prints these
+            messages as text.
         rust: build a Rust crate named "<name>_rs" over the C API. Selects
             frontend "c" when frontend is omitted.
         python: also build a pybind11 module named `<name>_py`. Messages are
@@ -592,6 +612,8 @@ def phaser_library(
         ros_metadata = ros_metadata,
         protobuf = protobuf,
         ros = ros,
+        bank = bank,
+        debug_string = debug_string,
         rust = rust,
         python = python,
         arrow = arrow,
