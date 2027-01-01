@@ -16,6 +16,8 @@ class MessageGenerator;
 // optional languages and columnar plugins. Set via --phaser_out options from
 // phaser_library (arrow=true, python=true, …).
 struct GeneratorFeatures {
+  bool protobuf = true;
+  bool ros = true;
   bool c = false;
   bool rust = false;
   bool python = false;

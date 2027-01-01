@@ -57,52 +57,77 @@ absl::StatusOr<std::string> PhaserBankDebugString(
 }
 
 absl::Status PhaserBankSerializeToBuffer(const std::string& message_type,
-                                         const Message& msg,
-                                         ProtoBuffer& buffer) {
+    const Message& msg,
+    ProtoBuffer& buffer) {
   absl::StatusOr<BankInfo*> bank_info = GetPhaserBankInfo(message_type);
   if (!bank_info.ok()) {
     return bank_info.status();
+  }
+  if ((*bank_info)->serialize_to_buffer == nullptr) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Phaser message type '%s' was generated without protobuf wire support",
+        message_type));
   }
   return (*bank_info)->serialize_to_buffer(msg, buffer);
 }
 
 absl::Status PhaserBankDeserializeFromBuffer(const std::string& message_type,
-                                             Message& msg,
-                                             ProtoBuffer& buffer) {
+    Message& msg,
+    ProtoBuffer& buffer) {
   absl::StatusOr<BankInfo*> bank_info = GetPhaserBankInfo(message_type);
   if (!bank_info.ok()) {
     return bank_info.status();
+  }
+  if ((*bank_info)->deserialize_from_buffer == nullptr) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Phaser message type '%s' was generated without protobuf wire support",
+        message_type));
   }
   return (*bank_info)->deserialize_from_buffer(msg, buffer);
 }
 
 absl::StatusOr<size_t> PhaserBankSerializedSize(const std::string& message_type,
-                                                const Message& msg) {
+                                               const Message& msg) {
   absl::StatusOr<BankInfo*> bank_info = GetPhaserBankInfo(message_type);
   if (!bank_info.ok()) {
     return bank_info.status();
+  }
+  if ((*bank_info)->serialized_size == nullptr) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Phaser message type '%s' was generated without protobuf wire support",
+        message_type));
   }
   return (*bank_info)->serialized_size(msg);
 }
 
 absl::Status PhaserBankSerializeAtOffset(std::string_view message_type,
                                          ::phaser::RuntimeHandle runtime,
-                                         ::phaser::BufferOffset offset,
+    ::phaser::BufferOffset offset,
                                          ProtoBuffer& buffer) {
   absl::StatusOr<BankInfo*> bank_info = GetPhaserBankInfo(message_type);
   if (!bank_info.ok()) {
     return bank_info.status();
   }
+  if ((*bank_info)->serialize_at_offset == nullptr) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Phaser message type '%s' was generated without protobuf wire support",
+        message_type));
+  }
   return (*bank_info)->serialize_at_offset(runtime, offset, buffer);
 }
 
 absl::Status PhaserBankDeserializeAtOffset(std::string_view message_type,
-                                           ::phaser::RuntimeHandle runtime,
+   ::phaser::RuntimeHandle runtime,
                                            ::phaser::BufferOffset offset,
                                            ProtoBuffer& buffer) {
   absl::StatusOr<BankInfo*> bank_info = GetPhaserBankInfo(message_type);
   if (!bank_info.ok()) {
     return bank_info.status();
+  }
+  if ((*bank_info)->deserialize_at_offset == nullptr) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Phaser message type '%s' was generated without protobuf wire support",
+        message_type));
   }
   return (*bank_info)->deserialize_at_offset(runtime, offset, buffer);
 }
@@ -113,6 +138,11 @@ absl::StatusOr<size_t> PhaserBankSerializedSizeAtOffset(
   absl::StatusOr<BankInfo*> bank_info = GetPhaserBankInfo(message_type);
   if (!bank_info.ok()) {
     return bank_info.status();
+  }
+  if ((*bank_info)->serialized_size_at_offset == nullptr) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Phaser message type '%s' was generated without protobuf wire support",
+        message_type));
   }
   return (*bank_info)->serialized_size_at_offset(runtime, offset);
 }

@@ -112,6 +112,8 @@ def _phaser_action(
         frontend,
         enable_active_message,
         ros_metadata,
+        protobuf,
+        ros,
         rust,
         python,
         arrow,
@@ -130,6 +132,10 @@ def _phaser_action(
         options.append("active_message=true")
     if ros_metadata:
         options.append("ros_metadata=true")
+    if not protobuf:
+        options.append("protobuf=false")
+    if not ros:
+        options.append("ros=false")
     if rust:
         options.append("rust=true")
     if python:
@@ -369,6 +375,8 @@ def _phaser_impl(ctx):
         frontend,
         ctx.attr.enable_active_message,
         ctx.attr.ros_metadata,
+        ctx.attr.protobuf,
+        ctx.attr.ros,
         ctx.attr.rust,
         ctx.attr.python,
         arrow,
@@ -418,6 +426,8 @@ _phaser_gen = rule(
         "frontend": attr.string(default = "protobuf"),
         "enable_active_message": attr.bool(default = False),
         "ros_metadata": attr.bool(default = False),
+        "protobuf": attr.bool(default = True),
+        "ros": attr.bool(default = True),
         "rust": attr.bool(default = False),
         "python": attr.bool(default = False),
         "arrow": attr.bool(default = False),
@@ -499,6 +509,8 @@ def phaser_library(
         copts = [],
         direct_header_symlinks = True,
         ros_metadata = False,
+        protobuf = True,
+        ros = True,
         rust = False,
         python = False,
         arrow = False,
@@ -526,6 +538,12 @@ def phaser_library(
         direct_header_symlinks: create short direct-source header aliases.
             Disable this when generating multiple frontends from one proto target.
         ros_metadata: generate ROS datatype, definition, and MD5 functions.
+        protobuf: generate protobuf-wire methods and BankInfo callbacks.
+            Defaults to True. Set to False only when no client uses the
+            protobuf wire format for these messages; bank lookups for the
+            protobuf callbacks then return an error.
+        ros: generate ROS-wire methods. Defaults to True. Set to False only
+            when no client converts these messages to or from ROS wire.
         rust: build a Rust crate named "<name>_rs" over the C API. Selects
             frontend "c" when frontend is omitted.
         python: also build a pybind11 module named `<name>_py`. Messages are
@@ -572,6 +590,8 @@ def phaser_library(
         enable_active_message = enable_active_message,
         frontend = frontend,
         ros_metadata = ros_metadata,
+        protobuf = protobuf,
+        ros = ros,
         rust = rust,
         python = python,
         arrow = arrow,

@@ -2845,53 +2845,55 @@ void MessageGenerator::GeneratePhaserBank(std::ostream& os) {
   os << "  m->Indent(-indent);\n";
   os << "}\n\n";
 
-  os << "static absl::Status " << MessageName(message_)
-     << "SerializeToBuffer(const ::phaser::Message& msg, ::phaser::ProtoBuffer "
-        "&buffer) {\n";
-  os << "  const " << MessageName(message_) << " *m = static_cast<const "
-     << MessageName(message_) << "*>(&msg);\n";
-  os << "  return m->Serialize(buffer);\n";
-  os << "}\n\n";
+  if (GeneratorFeatureEnabled("protobuf")) {
+    os << "static absl::Status " << MessageName(message_)
+       << "SerializeToBuffer(const ::phaser::Message& msg, ::phaser::ProtoBuffer "
+          "&buffer) {\n";
+    os << "  const " << MessageName(message_) << " *m = static_cast<const "
+       << MessageName(message_) << "*>(&msg);\n";
+    os << "  return m->Serialize(buffer);\n";
+    os << "}\n\n";
 
-  os << "static absl::Status " << MessageName(message_)
-     << "DeserializeFromBuffer(::phaser::Message &msg, ::phaser::ProtoBuffer "
-        "&buffer) {\n";
-  os << "  " << MessageName(message_) << " *m = static_cast<"
-     << MessageName(message_) << "*>(&msg);\n";
-  os << "  return m->Deserialize(buffer);\n";
-  os << "}\n\n";
+    os << "static absl::Status " << MessageName(message_)
+       << "DeserializeFromBuffer(::phaser::Message &msg, ::phaser::ProtoBuffer "
+          "&buffer) {\n";
+    os << "  " << MessageName(message_) << " *m = static_cast<"
+       << MessageName(message_) << "*>(&msg);\n";
+    os << "  return m->Deserialize(buffer);\n";
+    os << "}\n\n";
 
-  os << "static size_t " << MessageName(message_)
-     << "SerializedSize(const ::phaser::Message& msg) {\n";
-  os << "  const " << MessageName(message_) << " *m = static_cast<const "
-     << MessageName(message_) << "*>(&msg);\n";
-  os << "  return m->SerializedSize();\n";
-  os << "}\n\n";
+    os << "static size_t " << MessageName(message_)
+       << "SerializedSize(const ::phaser::Message& msg) {\n";
+    os << "  const " << MessageName(message_) << " *m = static_cast<const "
+       << MessageName(message_) << "*>(&msg);\n";
+    os << "  return m->SerializedSize();\n";
+    os << "}\n\n";
 
-  os << "static absl::Status " << MessageName(message_)
-     << "SerializeAtOffset(::phaser::RuntimeHandle runtime, "
-        "::phaser::BufferOffset offset, ::phaser::ProtoBuffer& buffer) {\n";
-  os << "  const " << MessageName(message_) << " message(runtime, offset);\n";
-  os << "  return message.Serialize(buffer);\n";
-  os << "}\n\n";
+    os << "static absl::Status " << MessageName(message_)
+       << "SerializeAtOffset(::phaser::RuntimeHandle runtime, "
+          "::phaser::BufferOffset offset, ::phaser::ProtoBuffer& buffer) {\n";
+    os << "  const " << MessageName(message_) << " message(runtime, offset);\n";
+    os << "  return message.Serialize(buffer);\n";
+    os << "}\n\n";
 
-  os << "static absl::Status " << MessageName(message_)
-     << "DeserializeAtOffset("
-        "::phaser::RuntimeHandle runtime, "
-        "::phaser::BufferOffset offset, ::phaser::ProtoBuffer& buffer) {\n";
-  os << "  " << MessageName(message_) << " message(runtime, offset);\n";
-  os << "  if (!message.InstallMetadata<" << MessageName(message_)
-     << ">()) return ::phaser::internal::AllocationFailedError();\n";
-  os << "  return message.Deserialize(buffer);\n";
-  os << "}\n\n";
+    os << "static absl::Status " << MessageName(message_)
+       << "DeserializeAtOffset("
+          "::phaser::RuntimeHandle runtime, "
+          "::phaser::BufferOffset offset, ::phaser::ProtoBuffer& buffer) {\n";
+    os << "  " << MessageName(message_) << " message(runtime, offset);\n";
+    os << "  if (!message.InstallMetadata<" << MessageName(message_)
+       << ">()) return ::phaser::internal::AllocationFailedError();\n";
+    os << "  return message.Deserialize(buffer);\n";
+    os << "}\n\n";
 
-  os << "static size_t " << MessageName(message_)
-     << "SerializedSizeAtOffset("
-        "::phaser::RuntimeHandle runtime, "
-        "::phaser::BufferOffset offset) {\n";
-  os << "  const " << MessageName(message_) << " message(runtime, offset);\n";
-  os << "  return message.SerializedSize();\n";
-  os << "}\n\n";
+    os << "static size_t " << MessageName(message_)
+       << "SerializedSizeAtOffset("
+          "::phaser::RuntimeHandle runtime, "
+          "::phaser::BufferOffset offset) {\n";
+    os << "  const " << MessageName(message_) << " message(runtime, offset);\n";
+    os << "  return message.SerializedSize();\n";
+    os << "}\n\n";
+  }
 
   os << "static ::phaser::Message* " << MessageName(message_)
      << "AllocateAtOffset(::phaser::RuntimeHandle runtime, "
@@ -3022,17 +3024,26 @@ void MessageGenerator::GeneratePhaserBank(std::ostream& os) {
   os << "static ::phaser::BankInfo " << MessageName(message_)
      << "BankInfo = {\n";
   os << "  .stream_to = " << MessageName(message_) << "StreamTo,\n";
-  os << "  .serialize_to_buffer = " << MessageName(message_)
-     << "SerializeToBuffer,\n";
-  os << "  .deserialize_from_buffer = " << MessageName(message_)
-     << "DeserializeFromBuffer,\n";
-  os << "  .serialized_size = " << MessageName(message_) << "SerializedSize,\n";
-  os << "  .serialize_at_offset = " << MessageName(message_)
-     << "SerializeAtOffset,\n";
-  os << "  .deserialize_at_offset = " << MessageName(message_)
-     << "DeserializeAtOffset,\n";
-  os << "  .serialized_size_at_offset = " << MessageName(message_)
-     << "SerializedSizeAtOffset,\n";
+  if (GeneratorFeatureEnabled("protobuf")) {
+    os << "  .serialize_to_buffer = " << MessageName(message_)
+       << "SerializeToBuffer,\n";
+    os << "  .deserialize_from_buffer = " << MessageName(message_)
+       << "DeserializeFromBuffer,\n";
+    os << "  .serialized_size = " << MessageName(message_) << "SerializedSize,\n";
+    os << "  .serialize_at_offset = " << MessageName(message_)
+       << "SerializeAtOffset,\n";
+    os << "  .deserialize_at_offset = " << MessageName(message_)
+       << "DeserializeAtOffset,\n";
+    os << "  .serialized_size_at_offset = " << MessageName(message_)
+       << "SerializedSizeAtOffset,\n";
+  } else {
+    os << "  .serialize_to_buffer = nullptr,\n";
+    os << "  .deserialize_from_buffer = nullptr,\n";
+    os << "  .serialized_size = nullptr,\n";
+    os << "  .serialize_at_offset = nullptr,\n";
+    os << "  .deserialize_at_offset = nullptr,\n";
+    os << "  .serialized_size_at_offset = nullptr,\n";
+  }
   os << "  .allocate_at_offset = " << MessageName(message_)
      << "AllocateAtOffset,\n";
   os << "  .allocate = " << MessageName(message_) << "Allocate,\n";

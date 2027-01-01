@@ -51,13 +51,7 @@ const std::vector<const GeneratorPlugin*>& PluginsSortedByPriority() {
 }
 
 bool PluginRequested(const GeneratorPlugin& plugin) {
-  // Wire plugins (protobuf, ros) always run when registered: they implement
-  // the C++ message API edges, not optional languages.
-  const std::string_view name = plugin.name;
-  if (name == "protobuf" || name == "ros") {
-    return true;
-  }
-  return GeneratorFeatureEnabled(name);
+  return GeneratorFeatureEnabled(plugin.name);
 }
 
 }  // namespace
@@ -71,7 +65,13 @@ GeneratorFeatureScope::~GeneratorFeatureScope() { ActiveFeatures() = nullptr; }
 bool GeneratorFeatureEnabled(std::string_view name) {
   const GeneratorFeatures* features = ActiveFeatures();
   if (features == nullptr) {
-    return false;
+    return name == "protobuf" || name == "ros";
+  }
+  if (name == "protobuf") {
+    return features->protobuf;
+  }
+  if (name == "ros") {
+    return features->ros;
   }
   if (name == "c") {
     return features->c;

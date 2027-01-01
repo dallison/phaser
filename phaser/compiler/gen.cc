@@ -192,6 +192,10 @@ bool CodeGenerator::Configure(const std::string& parameter,
       generate_active_message_ = OptionEnabled(value);
     } else if (key == "ros_metadata") {
       generate_ros_metadata_ = OptionEnabled(value);
+    } else if (key == "protobuf") {
+      features_.protobuf = OptionEnabled(value);
+    } else if (key == "ros") {
+      features_.ros = OptionEnabled(value);
     } else if (key == "rust") {
       features_.rust = OptionEnabled(value);
     } else if (key == "python") {
