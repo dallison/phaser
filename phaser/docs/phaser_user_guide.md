@@ -414,8 +414,9 @@ The mapping follows the generated C++ accessors:
   `name_size()`, `clear_name()`, `reserve_name()`, and `resize_name()`.
 - Singular messages: `name()` and `mutable_name()`. Repeated messages return
   the element from `name(index)`, `mutable_name(index)`, and `add_name()`.
-- Oneofs: `name_case()` is the selected field number, or `0` when unset.
-  Setting one arm clears the other.
+- Oneofs: `name_case()` returns a `<Name>Case` enum with a `k<Field>`
+  enumerator per field, valued at the field number, and `<NAME>_NOT_SET`
+  valued at `0`, as in protobuf. Setting one arm clears the other.
 - Maps are repeated entry messages. A `map<string, int32> values` field is
   `add_values()`, then `set_key()` and `set_value()` on the entry.
 - `google.protobuf.Any` fields are the shared `AnyMessage` type, with
@@ -1355,11 +1356,12 @@ exactly as if they are outside of the `oneof`, and also provides a function to
 determine the discriminator:
 
 ```c++
-  int request_case() const;
+  RequestCase request_case() const;
 ```
 
-The `_case` function returns the `number` of the field that is present in the
-`oneof`, or 0 if none are present.
+The `_case` function returns a `RequestCase` enum: `kInit` and `kTerm` have
+the field numbers as values, and `REQUEST_NOT_SET` is 0 when no field is
+present, as in protobuf.
 
 
 ### Any fields

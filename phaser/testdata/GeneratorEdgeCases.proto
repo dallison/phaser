@@ -38,3 +38,25 @@ message Other {
   }
   Inner inner = 1;
 }
+
+// A message that contains itself through nested messages and a map, as
+// JSON-like value types do.
+message RecursiveValue {
+  oneof kind {
+    string text = 1;
+    ListValue list_value = 2;
+    MapValue map_value = 3;
+  }
+  message ListValue {
+    repeated RecursiveValue values = 1;
+  }
+  message MapValue {
+    map<string, RecursiveValue> values = 1;
+  }
+}
+
+// A field named abort shadows the C abort() function inside the class.
+message AbortField {
+  string abort = 1;
+  int32 value = 2;
+}

@@ -1071,7 +1071,7 @@ namespace internal {
 // The handle of a message field, made when first used.  Unlike
 // std::optional::emplace, Make() has no path that destroys a handle already
 // there, which keeps it small enough to inline.
-template <typename MessageType>
+template <typename MessageType, bool kRecursive = false>
 class HandleSlot {
  public:
   HandleSlot() {}
@@ -1113,6 +1113,33 @@ class HandleSlot {
   };
   bool made_ = false;
 };
+
+template <typename MessageType>
+class HandleSlot<MessageType, true> {
+ public:
+  HandleSlot() = default;
+  HandleSlot(const HandleSlot& other) {
+    if (other.handle_ != nullptr) {
+      handle_ = std::make_unique<MessageType>(*other.handle_);
+    }
+  }
+  HandleSlot(HandleSlot&& other) noexcept = default;
+  HandleSlot& operator=(const HandleSlot&) = delete;
+  ~HandleSlot() = default;
+
+  bool has_value() const { return handle_ != nullptr; }
+
+  MessageType& Make() {
+    handle_ = std::make_unique<MessageType>(InternalDefault{});
+    return *handle_;
+  }
+
+  MessageType& operator*() { return *handle_; }
+  MessageType* operator->() { return handle_.get(); }
+
+ private:
+  std::unique_ptr<MessageType> handle_;
+};
 }  // namespace internal
 
 // A singular message field.  It is a buffer offset containing the absolute
@@ -1133,7 +1160,7 @@ class HandleSlot {
 // written with another version of the schema can be read either way.
 
 template <typename MessageType, bool kInline = false,
-          typename Loc = StoredFieldLoc>
+          typename Loc = StoredFieldLoc, bool kRecursive = false>
 class IndirectMessageField
     : public FieldBase<typename internal::StatefulLoc<Loc>::type> {
   using Base = FieldBase<typename internal::StatefulLoc<Loc>::type>;
@@ -1151,9 +1178,10 @@ class IndirectMessageField
   IndirectMessageField& operator=(IndirectMessageField&& other) noexcept {
     return operator=(static_cast<const IndirectMessageField&>(other));
   }
-  template <typename OtherLoc>
+  template <typename OtherLoc, bool OtherRecursive>
   IndirectMessageField& operator=(
-      const IndirectMessageField<MessageType, kInline, OtherLoc>& other) {
+      const IndirectMessageField<MessageType, kInline, OtherLoc,
+                                 OtherRecursive>& other) {
     Assign(other);
     return *this;
   }
@@ -1499,7 +1527,7 @@ class IndirectMessageField
         GetMessageBinaryStart() + abs_offset);
   }
 
-  mutable internal::HandleSlot<MessageType> msg_;
+  mutable internal::HandleSlot<MessageType, kRecursive> msg_;
 };
 
 namespace internal {
@@ -1511,12 +1539,12 @@ struct FieldRelease<BasicStringField<L>> : std::true_type {
   }
 };
 
-template <typename MessageType, typename L>
-struct FieldRelease<IndirectMessageField<MessageType, false, L>>
+template <typename MessageType, typename L, bool kRecursive>
+struct FieldRelease<IndirectMessageField<MessageType, false, L, kRecursive>>
     : IndirectMessageRelease<MessageType> {};
 
-template <typename MessageType, typename L>
-struct FieldRelease<IndirectMessageField<MessageType, true, L>>
+template <typename MessageType, typename L, bool kRecursive>
+struct FieldRelease<IndirectMessageField<MessageType, true, L, kRecursive>>
     : InlineMessageRelease<MessageType> {};
 
 template <typename L>
@@ -1524,8 +1552,9 @@ struct FieldResetClear<BasicStringField<L>> : NoResetClear {};
 
 // Clear() clears the handle of a message whose fields' handles hold values
 // from outside the payload.  The reset frees everything else.
-template <typename MessageType, bool kInline, typename L>
-struct FieldResetClear<IndirectMessageField<MessageType, kInline, L>>
+template <typename MessageType, bool kInline, typename L, bool kRecursive>
+struct FieldResetClear<
+    IndirectMessageField<MessageType, kInline, L, kRecursive>>
     : std::integral_constant<
           ResetClear,
           !HasSyncToPayloadWork<MessageType>::value ? ResetClear::kNone

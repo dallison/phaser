@@ -641,7 +641,10 @@ def phaser_library(
         libdeps = libdeps + [runtime]
     # Generated sources register embedded FileDescriptorProtos with this
     # library. The descriptor is then available without linking the .pb.cc.
-    libdeps.append(Label("//phaser/runtime:phaser_bank_protobuf"))
+    # Without the bank there are no descriptors to register, and the library
+    # does not need libprotobuf.
+    if bank:
+        libdeps.append(Label("//phaser/runtime:phaser_bank_protobuf"))
     if arrow:
         libdeps.append(Label("//phaser/plugins:arrow"))
     if avro:
