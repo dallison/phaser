@@ -70,7 +70,8 @@ TEST(GeneratorEdgeCasesTest, RecursiveMessagesRoundTrip) {
   EXPECT_EQ(parsed.kind_case(), RecursiveValue::kListValue);
   ASSERT_EQ(parsed.list_value().values_size(), 2u);
   EXPECT_EQ(parsed.list_value().values(0).text(), "a");
-  const auto &map_value = parsed.list_value().values(1).map_value();
+  const auto second = parsed.list_value().values(1);
+  const auto &map_value = second.map_value();
   ASSERT_EQ(map_value.values_size(), 1u);
   EXPECT_EQ(map_value.values(0).key(), "k");
   EXPECT_EQ(map_value.values(0).value().text(), "deep");
